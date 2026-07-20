@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS gold.labels (
     simulation_id          VARCHAR,
     is_spurious_empirical  BOOLEAN,  -- NULL if no protohalo data
     is_spurious_cdm_match  BOOLEAN,  -- primary ML label; never NULL
+    is_spurious_cdm_match_bijective BOOLEAN,  -- diagnostic: match must be mutual best; never NULL
     label_agreement        BOOLEAN,  -- NULL if either label is NULL
     PRIMARY KEY (halo_id, simulation_id)
 );

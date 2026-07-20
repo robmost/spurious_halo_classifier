@@ -135,3 +135,19 @@ CREATE TABLE IF NOT EXISTS bronze.wdm_cdm_matches (
     n_shared           BIGINT,   -- number of shared particles
     merit              DOUBLE    -- merit score M = n_shared^2 / (wdm_npart * cdm_npart)
 );
+
+-- ---------------------------------------------------------------------------
+-- bronze.cdm_wdm_matches
+-- The reverse MergerTree direction: all (CDM halo, WDM halo) pairs with
+-- non-zero shared particle count. Same columns as bronze.wdm_cdm_matches;
+-- used for the mutual-best-match (bijective) label diagnostic.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS bronze.cdm_wdm_matches (
+    simulation_pair_id VARCHAR,
+    cdm_halo_id        BIGINT,
+    cdm_npart          BIGINT,
+    wdm_halo_id        BIGINT,
+    wdm_npart          BIGINT,
+    n_shared           BIGINT,
+    merit              DOUBLE
+);

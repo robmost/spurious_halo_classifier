@@ -157,6 +157,21 @@ CREATE TABLE IF NOT EXISTS silver.wdm_cdm_matches (
 );
 
 -- ---------------------------------------------------------------------------
+-- silver.cdm_wdm_matches
+-- Mirror of silver.wdm_cdm_matches for the reverse direction: best WDM
+-- counterpart per CDM halo. Consumed by gold.labels for the bijective
+-- (mutual best match) label diagnostic.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS silver.cdm_wdm_matches (
+    simulation_pair_id  VARCHAR,
+    cdm_halo_id         BIGINT,
+    best_wdm_halo_id    BIGINT,   -- NULL if no counterpart above threshold
+    best_merit          DOUBLE,   -- NULL if no counterpart above threshold
+    has_wdm_counterpart BOOLEAN,
+    PRIMARY KEY (simulation_pair_id, cdm_halo_id)
+);
+
+-- ---------------------------------------------------------------------------
 -- silver.simulation_pairs
 -- Bridge table mapping each crossmatch configuration id (e.g. 'z39_adapt')
 -- to its constituent WDM and CDM simulation ids.

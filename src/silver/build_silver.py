@@ -6,10 +6,7 @@ Invoked by `make silver` as `python -m src.silver.build_silver`.
 Calls the three silver modules in dependency order, then builds
 silver.simulation_pairs from config metadata.
 
-The DuckDB ingestion follows the same pattern:
-    1. Register a virtual table (view) from a DataFrame
-    2. Create a table from the virtual table
-    3. Unregister the virtual table
+All tables are written through db.write_table.
 """
 
 from __future__ import annotations
@@ -126,6 +123,7 @@ _SILVER_TABLES = [
     "silver.halos",
     "silver.protohalos",
     "silver.wdm_cdm_matches",
+    "silver.cdm_wdm_matches",
     "silver.simulation_pairs",
 ]
 
