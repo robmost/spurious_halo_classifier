@@ -25,7 +25,11 @@ at bronze level so that all downstream layers see clean typed columns.
 NOTE: The partid_parttype_halfmaxmass column (serialised particle ID arrays,
 ~700 MB uint8 blob) is loaded but immediately discarded. They are not needed,
 as shapes are already computed, and particle IDs are not ML features.
-Column selection is not possible because the store uses 'fixed' (not 'table') format.
+Column selection is not possible because the store uses 'fixed' (not 'table')
+format, and the blob shares its pickled object block with the halfmaxmass
+strings we do need. To avoid paying that deserialisation cost on every bronze
+run, the parsed output is cached as parquet under data/interim/protohalos/;
+the cache is invalidated when the source file is newer.
 """
 
 from __future__ import annotations
@@ -43,6 +47,9 @@ from pandas import DataFrame
 # ---------------------------------------------------------------------------
 
 _HDF_KEY = "sphericity"
+
+# Parsed output is cached here per simulation; see module docstring.
+_CACHE_DIR = Path("data/interim/protohalos")
 
 # Maps HDF5 column names to intermediate names before type-specific parsing.
 # halfmaxmass is kept as a raw string column and parsed into snap_hmm and
@@ -87,6 +94,10 @@ def parse_protohalos(sphericity_path: Path, simulation_id: str) -> pl.DataFrame:
     if not sphericity_path.exists():
         raise FileNotFoundError(f"Sphericity file not found: '{sphericity_path}'")
 
+    cache_path = _CACHE_DIR / f"{simulation_id}.parquet"
+    if cache_path.exists() and cache_path.stat().st_mtime >= sphericity_path.stat().st_mtime:
+        return pl.read_parquet(cache_path)
+
     # The store is fixed format, so column selection is not supported. Read the full DataFrame.
     # NOTE: The partid_parttype_halfmaxmass object column triggers a
     # PyTables PerformanceWarning about pickling, which is expected.
@@ -104,13 +115,17 @@ def parse_protohalos(sphericity_path: Path, simulation_id: str) -> pl.DataFrame:
     df_pd = df_pd.reset_index()[["halo_id"] + list(_COLUMN_MAP.keys())]
     df_pd = df_pd.rename(columns=_COLUMN_MAP)  # pyright: ignore[reportCallIssue]
 
-    return (
+    result = (
         pl.from_pandas(df_pd)
         .with_columns(pl.lit(simulation_id).alias("simulation_id"))
         .with_columns(_parse_halfmaxmass())
         .drop("halfmaxmass_raw")
         .select(["simulation_id", "halo_id", "sphericity_s", "snap_hmm", "a_hmm", "m_hmm"])
     )
+
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
+    result.write_parquet(cache_path)
+    return result
 
 
 # ---------------------------------------------------------------------------
