@@ -2,6 +2,8 @@
 -- DDL for the silver layer: cleaned, renamed, and joined data.
 -- Tables are created and populated by `make silver` (src/silver/build_silver.py).
 -- This file is reference documentation; it is not executed by the pipeline.
+-- PRIMARY KEY annotations document the logical key only: the pipeline builds
+-- tables with CREATE TABLE AS SELECT, which does not enforce constraints.
 
 CREATE SCHEMA IF NOT EXISTS silver;
 

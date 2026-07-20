@@ -2,6 +2,8 @@
 -- DDL for the gold layer: ML-ready labels, features, and train/test splits.
 -- Tables are created and populated by `make gold` (src/gold/build_gold.py).
 -- This file is reference documentation; it is not executed by the pipeline.
+-- PRIMARY KEY annotations document the logical key only: the pipeline builds
+-- tables with CREATE TABLE AS SELECT, which does not enforce constraints.
 
 CREATE SCHEMA IF NOT EXISTS gold;
 
