@@ -8,7 +8,11 @@ import polars as pl
 import pytest
 
 from src.gold.features import (
+    CONTEXT_COLS,
     FEATURE_COLS,
+    FEATURE_SETS,
+    MASS_FEATURES,
+    NULLABLE_FEATURES,
     _compute_ahf_features,  # pyright: ignore[reportPrivateUsage]
     _compute_spatial_features,  # pyright: ignore[reportPrivateUsage]
 )
@@ -127,8 +131,8 @@ class TestComputeSpatialFeatures:
 
 
 class TestFeatureCols:
-    def test_fifteen_features_defined(self) -> None:
-        assert len(FEATURE_COLS) == 15
+    def test_twelve_features_defined(self) -> None:
+        assert len(FEATURE_COLS) == 12
 
     def test_key_feature_names_present(self) -> None:
         assert {"log10_m200", "sphericity_s", "dist_nearest_neighbour_mpc_h"}.issubset(
@@ -137,3 +141,18 @@ class TestFeatureCols:
 
     def test_no_duplicate_names(self) -> None:
         assert len(FEATURE_COLS) == len(set(FEATURE_COLS))
+
+    def test_positions_are_context_not_features(self) -> None:
+        # Absolute positions leak across simulations sharing IC phases.
+        assert set(CONTEXT_COLS) == {"x_norm", "y_norm", "z_norm"}
+        assert not set(CONTEXT_COLS) & set(FEATURE_COLS)
+
+    def test_nullable_features_are_features(self) -> None:
+        assert set(NULLABLE_FEATURES) <= set(FEATURE_COLS)
+
+    def test_no_mass_set_excludes_all_mass_features(self) -> None:
+        assert not set(FEATURE_SETS["no_mass"]) & set(MASS_FEATURES)
+        assert set(FEATURE_SETS["no_mass"]) < set(FEATURE_COLS)
+
+    def test_full_set_is_feature_cols(self) -> None:
+        assert FEATURE_SETS["full"] == FEATURE_COLS

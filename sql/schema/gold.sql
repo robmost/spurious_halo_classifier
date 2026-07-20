@@ -35,8 +35,9 @@ CREATE TABLE IF NOT EXISTS gold.labels (
 
 -- ---------------------------------------------------------------------------
 -- gold.features
--- All 15 ML features for every halo (WDM and CDM). Label filtering is applied
--- at train time by joining gold.labels. Three protohalo-derived features
+-- The 12 ML features (FEATURE_COLS in src/gold/features.py) plus context
+-- columns, for every halo (WDM and CDM). Label filtering is applied at train
+-- time by joining gold.labels. Three protohalo-derived features
 -- (sphericity_s, log10_m_hmm, a_hmm) are NULL for ~25–44% of haloes
 -- depending on simulation.
 -- ---------------------------------------------------------------------------
@@ -51,9 +52,6 @@ CREATE TABLE IF NOT EXISTS gold.features (
     -- AHF-derived features
     log10_m200                           DOUBLE,    -- log10(M_halo / h^-1 Msun)
     log10_npart                          DOUBLE,    -- log10(n_particles); collinear with log10_m200
-    x_norm                               DOUBLE,    -- x / box_size (dimensionless, periodic [0,1))
-    y_norm                               DOUBLE,
-    z_norm                               DOUBLE,
     v_disp_sigv                          DOUBLE,    -- 3D velocity dispersion [km/s]
     concentration_cNFW                   DOUBLE,    -- NFW concentration parameter
     spin_bullock                         DOUBLE,
@@ -66,6 +64,12 @@ CREATE TABLE IF NOT EXISTS gold.features (
     -- Spatial environment features (periodic KD-tree, radius = 1.0 h^-1 Mpc)
     dist_nearest_neighbour_mpc_h         DOUBLE,
     count_neighbours_within_radius_mpc_h BIGINT,
+    -- Context columns: EDA only, NOT model inputs. All simulations share
+    -- initial-condition phases, so absolute positions leak label information
+    -- across cross-simulation test sets.
+    x_norm                               DOUBLE,    -- x / box_size (dimensionless, periodic [0,1))
+    y_norm                               DOUBLE,
+    z_norm                               DOUBLE,
     PRIMARY KEY (halo_id, simulation_id)
 );
 

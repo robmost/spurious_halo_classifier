@@ -26,8 +26,8 @@ from src.db import write_table
 
 log = logging.getLogger(__name__)
 
-# Feature column names written to gold.features.
-# Changing these requires updating gold/splits.py and all model code.
+# Column groups written to gold.features. FEATURE_COLS is the model input
+# contract: model code and notebooks import it, and saved artefacts record it.
 _KEY_COLS = [
     "halo_id",
     "simulation_id",
@@ -40,9 +40,6 @@ _KEY_COLS = [
 FEATURE_COLS = [
     "log10_m200",
     "log10_npart",
-    "x_norm",
-    "y_norm",
-    "z_norm",
     "v_disp_sigv",
     "concentration_cNFW",
     "spin_bullock",
@@ -54,6 +51,41 @@ FEATURE_COLS = [
     "dist_nearest_neighbour_mpc_h",
     "count_neighbours_within_radius_mpc_h",
 ]
+
+# Absolute box positions are kept for EDA but are NOT model features: all
+# simulations share initial-condition phases, so the cosmic web sits at the
+# same location in every run and positions leak label information across the
+# "independent" cross-simulation test sets (a position-only predictor
+# transfers with AUC ~0.7). The relational spatial features above capture
+# environment without that leak.
+CONTEXT_COLS = [
+    "x_norm",
+    "y_norm",
+    "z_norm",
+]
+
+# Protohalo-derived features; null where has_protohalo_data is False. All
+# other features are guaranteed non-null by the gold pipeline.
+NULLABLE_FEATURES = [
+    "sphericity_s",
+    "log10_m_hmm",
+    "a_hmm",
+]
+
+# Mass-family features (log10_npart is exactly log10_m200 - 7 in these
+# uniform-resolution runs; log10_m_hmm is strongly mass-correlated).
+MASS_FEATURES = [
+    "log10_m200",
+    "log10_npart",
+    "log10_m_hmm",
+]
+
+# Named feature subsets for training. 'no_mass' is the ablation that asks how
+# far kinematics, shape, and environment go without any mass information.
+FEATURE_SETS: dict[str, list[str]] = {
+    "full": FEATURE_COLS,
+    "no_mass": [c for c in FEATURE_COLS if c not in MASS_FEATURES],
+}
 
 
 def build_features(conn: duckdb.DuckDBPyConnection, cfg: AppConfig) -> None:
@@ -79,7 +111,7 @@ def build_features(conn: duckdb.DuckDBPyConnection, cfg: AppConfig) -> None:
     spatial = _compute_spatial_features(df, cfg.gold.spatial_features.neighbour_radius_mpc_h)
     df = df.join(spatial, on=["halo_id", "simulation_id"], how="left")
 
-    features = df.select(_KEY_COLS + FEATURE_COLS)
+    features = df.select(_KEY_COLS + FEATURE_COLS + CONTEXT_COLS)
 
     write_table(conn, features, "gold.features")
 

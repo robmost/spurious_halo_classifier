@@ -35,14 +35,13 @@ from torch.utils.data import DataLoader, TensorDataset
 
 from src.config import AppConfig, configure_logging, load_config
 from src.db import get_connection
-from src.gold.features import FEATURE_COLS
+from src.gold.features import FEATURE_COLS, NULLABLE_FEATURES
 from src.models.data import SplitArrays, load_split_data
 from src.models.evaluate import compute_metrics
 from src.models.mlp import (
     ALL_MLP_NAMES,
     MLP,
     MLP_REGISTRY,
-    NULLABLE_FEATURES,
     MLPSpec,
     build_model,
 )

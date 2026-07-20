@@ -4,7 +4,7 @@ mlp.py: PyTorch MLP model definitions for the spurious halo classifier.
 Two variants are defined and registered:
 
   - mlp_impute:     MLP trained on mean-imputed features. Input dimension matches
-                    FEATURE_COLS exactly (15 features). Directly comparable to the
+                    FEATURE_COLS exactly. Directly comparable to the
                     sklearn models since preprocessing is identical.
 
   - mlp_mask:       MLP trained on mean-imputed features plus three binary indicator
@@ -27,17 +27,15 @@ from typing import override
 import torch
 import torch.nn as nn
 
-from src.gold.features import FEATURE_COLS
+# NULLABLE_FEATURES is re-exported here for existing importers; its canonical
+# home is gold/features.py alongside the rest of the feature contract.
+from src.gold.features import FEATURE_COLS, NULLABLE_FEATURES
 
 log = logging.getLogger(__name__)
 
 # Random seed for weight initialisation. Separate from the data split seed
 # in config.yaml, which controls which halos end up in train/val/test.
 _RANDOM_STATE: int = 55667788
-
-# Protohalo features that are nullable. mlp_mask appends one binary indicator
-# column per feature in this list, in order.
-NULLABLE_FEATURES: list[str] = ["sphericity_s", "log10_m_hmm", "a_hmm"]
 
 # Default hidden layer sizes. Applied to both variants.
 _HIDDEN_DIMS: list[int] = [64, 32, 16]
