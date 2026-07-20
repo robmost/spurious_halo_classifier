@@ -236,26 +236,3 @@ MODEL_REGISTRY: dict[str, Callable[[], ModelSpec]] = {
     "rf": random_forest,
     "gbm": gradient_boosted_trees,
 }
-
-
-def get_model(name: str) -> ModelSpec:
-    """
-    Instantiate a ModelSpec by name.
-
-    Parameters
-    ----------
-    name:
-        One of 'lr', 'rf', 'gbm'.
-
-    Returns
-    -------
-    ModelSpec
-
-    Raises
-    ------
-    ValueError
-        If name is not in the registry.
-    """
-    if name not in MODEL_REGISTRY:
-        raise ValueError(f"Unknown model '{name}'. Valid options: {list(MODEL_REGISTRY)}")
-    return MODEL_REGISTRY[name]()

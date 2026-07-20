@@ -110,7 +110,6 @@ class SplitsConfig:
     within_sim: SplitConfig
     cross_softening: SplitConfig
     cross_z_ini: SplitConfig
-    # cross_resolution is null, 256^3 data unavailable
 
 
 @dataclass(frozen=True)
@@ -136,36 +135,6 @@ class AppConfig:
     gold: GoldConfig
     splits: SplitsConfig
     mlflow: MLflowConfig
-
-    # ---------------------------------------------------------------------------
-    # Convenience lookups
-    # ---------------------------------------------------------------------------
-
-    def simulation(self, sim_id: str) -> SimulationConfig:
-        """
-        Return a single SimulationConfig by id.
-        Raises KeyError if not found.
-        """
-        for sim in self.simulations:
-            if sim.id == sim_id:
-                return sim
-        raise KeyError(f"No simulation with id '{sim_id}'")
-
-    def simulations_by_cosmology(self, cosmology: Literal["CDM", "WDM"]) -> list[SimulationConfig]:
-        """
-        Return all simulations for a given cosmology.
-        """
-        return [sim for sim in self.simulations if sim.cosmology == cosmology]
-
-    def crossmatch_for(self, setup_id: str) -> CrossmatchConfig:
-        """
-        Return crossmatch config for a setup id (e.g. 'z39_adapt').
-        Raises KeyError if not found.
-        """
-        for cmatch in self.crossmatch:
-            if cmatch.id == setup_id:
-                return cmatch
-        raise KeyError(f"No crossmatch config for setup id '{setup_id}'")
 
 
 # ---------------------------------------------------------------------------

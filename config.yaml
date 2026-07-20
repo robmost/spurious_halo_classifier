@@ -110,7 +110,7 @@ splits:
   cross_softening:
     train: [wdm_512_z39_fixed]
     test: [wdm_512_z39_adapt]
-  cross_resolution: null # 256^3 data unavailable
+  # cross_resolution split omitted: 256^3 data unavailable
   cross_z_ini:
     train: [wdm_512_z39_fixed]
     test: [wdm_512_z99_fixed]

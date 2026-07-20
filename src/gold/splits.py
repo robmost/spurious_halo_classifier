@@ -17,7 +17,7 @@ Three split types are implemented:
                       classifier failure is expected and worth quantifying.
 
 All splits are stratified on is_spurious_cdm_match to preserve the high fraction (~81%)
-of spurious CDM haloes across train, val, and test. Val is always in-distribution (carved
+of spurious WDM haloes across train, val, and test. Val is always in-distribution (carved
 from the train simulation) so it can be used for GridSearchCV hyperparameter
 tuning without leaking test information.
 

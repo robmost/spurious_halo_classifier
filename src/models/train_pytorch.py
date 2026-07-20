@@ -272,7 +272,6 @@ def _train_single_model(
     best_val_loss = float("inf")
     best_epoch = 0
     patience_counter = 0
-    checkpoint_path = _MODELS_DIR / f"{run_name}_checkpoint.pt"
 
     for epoch in range(1, _MAX_EPOCHS + 1):
         train_loss = _train_epoch(model, loader, criterion, optimiser, device)
@@ -283,7 +282,6 @@ def _train_single_model(
             best_val_loss = val_loss
             best_epoch = epoch
             patience_counter = 0
-            torch.save(model.state_dict(), checkpoint_path)
         else:
             patience_counter += 1
 
@@ -337,10 +335,6 @@ def _train_single_model(
 
     artefact_path = _MODELS_DIR / f"{run_name}.pt"
     torch.save(model_final.state_dict(), artefact_path)
-
-    # Remove the phase-1 checkpoint; only the final model is kept.
-    if checkpoint_path.exists():
-        checkpoint_path.unlink()
 
     log.info(
         "  [%s] avg_precision=%.4f  roc_auc=%.4f  f1=%.4f",

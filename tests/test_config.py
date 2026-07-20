@@ -143,38 +143,3 @@ class TestLoadConfig:
         )
         with pytest.raises(ValueError, match="unknown simulation id"):
             _ = load_config(_write_yaml(tmp_path, yaml))
-
-
-class TestAppConfigLookups:
-    def test_simulation_found(self, tmp_path: Path) -> None:
-        cfg = load_config(_write_yaml(tmp_path, _BASE_YAML))
-        sim = cfg.simulation("wdm_sim")
-        assert sim.cosmology == "WDM"
-        assert sim.z_ini == 39
-
-    def test_simulation_not_found_raises(self, tmp_path: Path) -> None:
-        cfg = load_config(_write_yaml(tmp_path, _BASE_YAML))
-        with pytest.raises(KeyError):
-            _ = cfg.simulation("nonexistent")
-
-    def test_simulations_by_cosmology_wdm(self, tmp_path: Path) -> None:
-        cfg = load_config(_write_yaml(tmp_path, _BASE_YAML))
-        wdm = cfg.simulations_by_cosmology("WDM")
-        assert len(wdm) == 1
-        assert wdm[0].id == "wdm_sim"
-
-    def test_simulations_by_cosmology_cdm(self, tmp_path: Path) -> None:
-        cfg = load_config(_write_yaml(tmp_path, _BASE_YAML))
-        cdm = cfg.simulations_by_cosmology("CDM")
-        assert len(cdm) == 1
-        assert cdm[0].id == "cdm_sim"
-
-    def test_crossmatch_for_found(self, tmp_path: Path) -> None:
-        cfg = load_config(_write_yaml(tmp_path, _BASE_YAML))
-        cm = cfg.crossmatch_for("z39_fixed")
-        assert cm.id == "z39_fixed"
-
-    def test_crossmatch_for_not_found_raises(self, tmp_path: Path) -> None:
-        cfg = load_config(_write_yaml(tmp_path, _BASE_YAML))
-        with pytest.raises(KeyError):
-            _ = cfg.crossmatch_for("nonexistent")

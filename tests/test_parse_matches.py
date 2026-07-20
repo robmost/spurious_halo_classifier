@@ -10,7 +10,6 @@ import polars as pl
 import pytest
 
 from src.bronze.parse_matches import (
-    _empty_frame,  # pyright: ignore[reportPrivateUsage]
     _find_croco_file,  # pyright: ignore[reportPrivateUsage]
     _parse_croco,  # pyright: ignore[reportPrivateUsage]
     parse_matches,
@@ -69,15 +68,15 @@ class TestParseCroco:
         assert len(rows) == 1
 
 
-class TestEmptyFrame:
-    def test_has_correct_schema(self) -> None:
-        df = _empty_frame()
+class TestEmptyFile:
+    def test_empty_croco_gives_empty_frame_with_schema(self, tmp_path: Path) -> None:
+        croco = tmp_path / "t_croco"
+        _ = croco.write_text("# header only\n")
+        df = parse_matches(tmp_path, "z39_fixed")
+        assert len(df) == 0
         assert df.schema["simulation_pair_id"] == pl.String
         assert df.schema["wdm_halo_id"] == pl.Int64
         assert df.schema["merit"] == pl.Float64
-
-    def test_has_zero_rows(self) -> None:
-        assert len(_empty_frame()) == 0
 
 
 class TestParseMatches:

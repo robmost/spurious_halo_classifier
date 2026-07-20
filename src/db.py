@@ -70,24 +70,6 @@ def log_row_counts(conn: duckdb.DuckDBPyConnection, tables: list[str], layer: st
         log.info("  %-35s %d", table, row[0] if row is not None else 0)
 
 
-def reset_database(conn: duckdb.DuckDBPyConnection) -> None:
-    """
-    Drop and recreate all three schema namespaces.
-
-    Drops bronze, silver, and gold with CASCADE (so it removes all tables within
-    them), then recreates the empty schemas. Use during development to rerun
-    the full pipeline from scratch.
-
-    Parameters
-    ----------
-    conn:
-        An open DuckDB connection.
-    """
-    for schema in _SCHEMAS:
-        _ = conn.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
-    _create_schemas(conn)
-
-
 # ---------------------------------------------------------------------------
 # Internal (private) helpers
 # ---------------------------------------------------------------------------
