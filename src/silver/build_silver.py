@@ -20,7 +20,7 @@ import duckdb
 import polars as pl
 
 from src.config import AppConfig, configure_logging, load_config
-from src.db import get_connection, log_row_counts
+from src.db import get_connection, log_row_counts, write_table
 from src.silver.clean_halos import clean_halos
 from src.silver.filter_matches import filter_matches
 from src.silver.join_protohalos import join_protohalos
@@ -118,9 +118,7 @@ def _build_simulation_pairs(conn: duckdb.DuckDBPyConnection, cfg: AppConfig) -> 
         },
     )
 
-    _ = conn.register("_sim_pairs", df)
-    _ = conn.execute("CREATE OR REPLACE TABLE silver.simulation_pairs AS SELECT * FROM _sim_pairs")
-    _ = conn.unregister("_sim_pairs")
+    write_table(conn, df, "silver.simulation_pairs")
     log.info("silver.simulation_pairs: %d rows written", len(rows))
 
 

@@ -34,6 +34,7 @@ import polars as pl
 from sklearn.model_selection import train_test_split
 
 from src.config import AppConfig, SplitConfig
+from src.db import write_table
 
 log = logging.getLogger(__name__)
 
@@ -90,9 +91,7 @@ def build_splits(conn: duckdb.DuckDBPyConnection, cfg: AppConfig) -> None:
         ["split_name", "halo_id", "simulation_id", "split_role"]
     )
 
-    _ = conn.register("_gold_splits", result)
-    _ = conn.execute("CREATE OR REPLACE TABLE gold.train_test_splits AS SELECT * FROM _gold_splits")
-    _ = conn.unregister("_gold_splits")
+    write_table(conn, result, "gold.train_test_splits")
 
     log.info("gold.train_test_splits: %d rows written", len(result))
     _log_split_summary(result)
@@ -210,7 +209,8 @@ def _build_cross_split(
         random_state=random_seed,
     )
 
-    roles = ["val" if i in set(idx_val) else "train" for i in range(len(train_sim_halos))]
+    val_idx_set = set(idx_val)
+    roles = ["val" if i in val_idx_set else "train" for i in range(len(train_sim_halos))]
 
     train_val = train_sim_halos.with_columns(
         pl.lit(split_name).alias("split_name"),

@@ -32,6 +32,7 @@ import duckdb
 import polars as pl
 
 from src.config import AppConfig
+from src.db import write_table
 
 log = logging.getLogger(__name__)
 
@@ -120,10 +121,7 @@ def build_labels(conn: duckdb.DuckDBPyConnection, cfg: AppConfig) -> None:
         ]
     )
 
-    _ = conn.execute("CREATE SCHEMA IF NOT EXISTS gold")
-    _ = conn.register("_gold_labels", labels)
-    _ = conn.execute("CREATE OR REPLACE TABLE gold.labels AS SELECT * FROM _gold_labels")
-    _ = conn.unregister("_gold_labels")
+    write_table(conn, labels, "gold.labels")
 
     n_total = len(labels)
     n_null_emp = int(labels["is_spurious_empirical"].is_null().sum())

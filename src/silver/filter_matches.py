@@ -16,6 +16,8 @@ import logging
 import duckdb
 import polars as pl
 
+from src.db import write_table
+
 log = logging.getLogger(__name__)
 
 
@@ -68,11 +70,7 @@ def filter_matches(conn: duckdb.DuckDBPyConnection, merit_threshold: float) -> N
 
     result = pl.concat([best_match, no_match], how="diagonal")
 
-    _ = conn.register("_silver_matches", result)
-    _ = conn.execute(
-        "CREATE OR REPLACE TABLE silver.wdm_cdm_matches AS SELECT * FROM _silver_matches"
-    )
-    _ = conn.unregister("_silver_matches")
+    write_table(conn, result, "silver.wdm_cdm_matches")
 
     n_total = len(result)
     n_matched = result["has_cdm_counterpart"].sum()

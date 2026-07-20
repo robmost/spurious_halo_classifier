@@ -8,6 +8,7 @@ import duckdb
 import polars as pl
 
 from src.config import AppConfig
+from src.db import write_table
 from src.gold.labels import build_labels
 
 
@@ -33,9 +34,7 @@ def _setup_silver_tables(conn: duckdb.DuckDBPyConnection) -> None:
             "cdm_simulation_id": ["cdm_512_z39_fixed"],
         }
     )
-    _ = conn.register("_pairs", pairs)
-    _ = conn.execute("CREATE TABLE silver.simulation_pairs AS SELECT * FROM _pairs")
-    _ = conn.unregister("_pairs")
+    write_table(conn, pairs, "silver.simulation_pairs")
 
     matches = pl.DataFrame(
         {
@@ -44,9 +43,7 @@ def _setup_silver_tables(conn: duckdb.DuckDBPyConnection) -> None:
             "has_cdm_counterpart": [True, False],
         }
     )
-    _ = conn.register("_matches", matches)
-    _ = conn.execute("CREATE TABLE silver.wdm_cdm_matches AS SELECT * FROM _matches")
-    _ = conn.unregister("_matches")
+    write_table(conn, matches, "silver.wdm_cdm_matches")
 
     protohalos = pl.DataFrame(
         {
@@ -58,9 +55,7 @@ def _setup_silver_tables(conn: duckdb.DuckDBPyConnection) -> None:
             "m_hmm": [1e9, 1e9, None, 1.5e10, None],
         }
     )
-    _ = conn.register("_protos", protohalos)
-    _ = conn.execute("CREATE TABLE silver.protohalos AS SELECT * FROM _protos")
-    _ = conn.unregister("_protos")
+    write_table(conn, protohalos, "silver.protohalos")
 
 
 class TestBuildLabels:

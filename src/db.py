@@ -11,6 +11,7 @@ import logging
 from pathlib import Path
 
 import duckdb
+import polars as pl
 
 log = logging.getLogger(__name__)
 
@@ -57,7 +58,7 @@ def get_connection(database_path: Path, read_only: bool = False) -> duckdb.DuckD
     conn = duckdb.connect(str(database_path), read_only=read_only)
 
     if not read_only:
-        _create_schemas(conn)
+        create_schemas(conn)
 
     return conn
 
@@ -70,12 +71,16 @@ def log_row_counts(conn: duckdb.DuckDBPyConnection, tables: list[str], layer: st
         log.info("  %-35s %d", table, row[0] if row is not None else 0)
 
 
-# ---------------------------------------------------------------------------
-# Internal (private) helpers
-# ---------------------------------------------------------------------------
+def write_table(conn: duckdb.DuckDBPyConnection, df: pl.DataFrame, table: str) -> None:
+    """Replace `table` (e.g. 'silver.halos') with the contents of `df`."""
+    view = f"_write_{table.replace('.', '_')}"
+    _ = conn.register(view, df)
+    _ = conn.execute(f"CREATE OR REPLACE TABLE {table} AS SELECT * FROM {view}")
+    _ = conn.unregister(view)
 
 
-def _create_schemas(conn: duckdb.DuckDBPyConnection) -> None:
+def create_schemas(conn: duckdb.DuckDBPyConnection) -> None:
+    """Create the bronze/silver/gold schema namespaces if they do not exist."""
     for schema in _SCHEMAS:
         _ = conn.execute(f"CREATE SCHEMA IF NOT EXISTS {schema}")
 

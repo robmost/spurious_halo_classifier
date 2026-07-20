@@ -24,7 +24,7 @@ from src.bronze.parse_ahf import parse_ahf_halos
 from src.bronze.parse_matches import parse_matches
 from src.bronze.parse_protohalos import parse_protohalos
 from src.config import AppConfig, configure_logging, load_config
-from src.db import get_connection, log_row_counts
+from src.db import get_connection, log_row_counts, write_table
 
 configure_logging()
 log = logging.getLogger(__name__)
@@ -94,9 +94,7 @@ def _load_simulations(conn: duckdb.DuckDBPyConnection, cfg: AppConfig) -> None:
             "raw_file_path": pl.String,
         },
     )
-    _ = conn.register("_sims", df)
-    _ = conn.execute("CREATE OR REPLACE TABLE bronze.simulations AS SELECT * FROM _sims")
-    _ = conn.unregister("_sims")
+    write_table(conn, df, "bronze.simulations")
     log.info("bronze.simulations: %d rows written", len(rows))
 
 
@@ -111,9 +109,7 @@ def _load_ahf_halos(conn: duckdb.DuckDBPyConnection, cfg: AppConfig) -> None:
         frames.append(df)
         log.info("  -> %d rows", len(df))
     combined = pl.concat(frames)
-    _ = conn.register("_ahf", combined)
-    _ = conn.execute("CREATE OR REPLACE TABLE bronze.ahf_halos AS SELECT * FROM _ahf")
-    _ = conn.unregister("_ahf")
+    write_table(conn, combined, "bronze.ahf_halos")
 
 
 def _load_protohalo_shapes(conn: duckdb.DuckDBPyConnection, cfg: AppConfig) -> None:
@@ -127,9 +123,7 @@ def _load_protohalo_shapes(conn: duckdb.DuckDBPyConnection, cfg: AppConfig) -> N
         frames.append(df)
         log.info("  -> %d rows", len(df))
     combined = pl.concat(frames)
-    _ = conn.register("_proto", combined)
-    _ = conn.execute("CREATE OR REPLACE TABLE bronze.protohalo_shapes AS SELECT * FROM _proto")
-    _ = conn.unregister("_proto")
+    write_table(conn, combined, "bronze.protohalo_shapes")
 
 
 def _load_wdm_cdm_matches(conn: duckdb.DuckDBPyConnection, cfg: AppConfig) -> None:
@@ -143,9 +137,7 @@ def _load_wdm_cdm_matches(conn: duckdb.DuckDBPyConnection, cfg: AppConfig) -> No
         frames.append(df)
         log.info("  -> %d rows", len(df))
     combined = pl.concat(frames)
-    _ = conn.register("_matches", combined)
-    _ = conn.execute("CREATE OR REPLACE TABLE bronze.wdm_cdm_matches AS SELECT * FROM _matches")
-    _ = conn.unregister("_matches")
+    write_table(conn, combined, "bronze.wdm_cdm_matches")
 
 
 _BRONZE_TABLES = [

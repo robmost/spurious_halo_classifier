@@ -17,6 +17,8 @@ import logging
 import duckdb
 import polars as pl
 
+from src.db import write_table
+
 log = logging.getLogger(__name__)
 
 
@@ -52,11 +54,7 @@ def join_protohalos(conn: duckdb.DuckDBPyConnection) -> None:
         pl.col("sphericity_s").is_not_null().alias("has_protohalo_data"),
     )
 
-    _ = conn.register("_silver_protohalos", protohalos)
-    _ = conn.execute(
-        "CREATE OR REPLACE TABLE silver.protohalos AS SELECT * FROM _silver_protohalos"
-    )
-    _ = conn.unregister("_silver_protohalos")
+    write_table(conn, protohalos, "silver.protohalos")
 
     n_total = len(protohalos)
     n_matched = protohalos["has_protohalo_data"].sum()

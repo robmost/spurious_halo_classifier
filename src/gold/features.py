@@ -22,6 +22,7 @@ import polars as pl
 from scipy.spatial import KDTree
 
 from src.config import AppConfig
+from src.db import write_table
 
 log = logging.getLogger(__name__)
 
@@ -80,10 +81,7 @@ def build_features(conn: duckdb.DuckDBPyConnection, cfg: AppConfig) -> None:
 
     features = df.select(_KEY_COLS + FEATURE_COLS)
 
-    _ = conn.execute("CREATE SCHEMA IF NOT EXISTS gold")
-    _ = conn.register("_gold_features", features)
-    _ = conn.execute("CREATE OR REPLACE TABLE gold.features AS SELECT * FROM _gold_features")
-    _ = conn.unregister("_gold_features")
+    write_table(conn, features, "gold.features")
 
     log.info(
         "gold.features: %d rows, %d feature columns",
