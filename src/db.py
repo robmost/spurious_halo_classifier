@@ -11,6 +11,7 @@ import logging
 from pathlib import Path
 
 import duckdb
+import polars as pl
 
 log = logging.getLogger(__name__)
 
@@ -57,7 +58,7 @@ def get_connection(database_path: Path, read_only: bool = False) -> duckdb.DuckD
     conn = duckdb.connect(str(database_path), read_only=read_only)
 
     if not read_only:
-        _create_schemas(conn)
+        create_schemas(conn)
 
     return conn
 
@@ -70,30 +71,16 @@ def log_row_counts(conn: duckdb.DuckDBPyConnection, tables: list[str], layer: st
         log.info("  %-35s %d", table, row[0] if row is not None else 0)
 
 
-def reset_database(conn: duckdb.DuckDBPyConnection) -> None:
-    """
-    Drop and recreate all three schema namespaces.
-
-    Drops bronze, silver, and gold with CASCADE (so it removes all tables within
-    them), then recreates the empty schemas. Use during development to rerun
-    the full pipeline from scratch.
-
-    Parameters
-    ----------
-    conn:
-        An open DuckDB connection.
-    """
-    for schema in _SCHEMAS:
-        _ = conn.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
-    _create_schemas(conn)
+def write_table(conn: duckdb.DuckDBPyConnection, df: pl.DataFrame, table: str) -> None:
+    """Replace `table` (e.g. 'silver.halos') with the contents of `df`."""
+    view = f"_write_{table.replace('.', '_')}"
+    _ = conn.register(view, df)
+    _ = conn.execute(f"CREATE OR REPLACE TABLE {table} AS SELECT * FROM {view}")
+    _ = conn.unregister(view)
 
 
-# ---------------------------------------------------------------------------
-# Internal (private) helpers
-# ---------------------------------------------------------------------------
-
-
-def _create_schemas(conn: duckdb.DuckDBPyConnection) -> None:
+def create_schemas(conn: duckdb.DuckDBPyConnection) -> None:
+    """Create the bronze/silver/gold schema namespaces if they do not exist."""
     for schema in _SCHEMAS:
         _ = conn.execute(f"CREATE SCHEMA IF NOT EXISTS {schema}")
 

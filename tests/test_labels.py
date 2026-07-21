@@ -8,6 +8,7 @@ import duckdb
 import polars as pl
 
 from src.config import AppConfig
+from src.db import write_table
 from src.gold.labels import build_labels
 
 
@@ -17,7 +18,8 @@ def _setup_silver_tables(conn: duckdb.DuckDBPyConnection) -> None:
 
     Halo catalogue (all WDM except halo 5):
         1  has protohalo data, sphericity 0.5 above s_bar ~= 0.463 -> empirical genuine
-           has CDM counterpart                                     -> cdm_match genuine
+           has CDM counterpart 10, and CDM 10's best WDM halo is 1 -> cdm_match genuine,
+                                                                      bijective genuine
         2  has protohalo data, sphericity 0.1 below s_bar ~= 0.463 -> empirical spurious
            no CDM counterpart                                      -> cdm_match spurious
         3  no protohalo data                                       -> empirical null
@@ -25,6 +27,8 @@ def _setup_silver_tables(conn: duckdb.DuckDBPyConnection) -> None:
         4  above mass threshold (m_hmm=1.5e10 ≥ 10^10)             -> empirical genuine (forced)
            absent from wdm_cdm_matches                             -> cdm_match spurious
         5  CDM halo — must not appear in gold.labels
+        6  has CDM counterpart 20, but CDM 20's best WDM halo is 1 -> cdm_match genuine,
+                                                                      bijective spurious
     """
     pairs = pl.DataFrame(
         {
@@ -33,34 +37,40 @@ def _setup_silver_tables(conn: duckdb.DuckDBPyConnection) -> None:
             "cdm_simulation_id": ["cdm_512_z39_fixed"],
         }
     )
-    _ = conn.register("_pairs", pairs)
-    _ = conn.execute("CREATE TABLE silver.simulation_pairs AS SELECT * FROM _pairs")
-    _ = conn.unregister("_pairs")
+    write_table(conn, pairs, "silver.simulation_pairs")
 
     matches = pl.DataFrame(
         {
-            "simulation_pair_id": ["z39_fixed", "z39_fixed"],
-            "wdm_halo_id": [1, 2],
-            "has_cdm_counterpart": [True, False],
+            "simulation_pair_id": ["z39_fixed"] * 3,
+            "wdm_halo_id": [1, 2, 6],
+            "best_cdm_halo_id": [10, None, 20],
+            "has_cdm_counterpart": [True, False, True],
         }
     )
-    _ = conn.register("_matches", matches)
-    _ = conn.execute("CREATE TABLE silver.wdm_cdm_matches AS SELECT * FROM _matches")
-    _ = conn.unregister("_matches")
+    write_table(conn, matches, "silver.wdm_cdm_matches")
+
+    reverse_matches = pl.DataFrame(
+        {
+            "simulation_pair_id": ["z39_fixed"] * 2,
+            "cdm_halo_id": [10, 20],
+            "best_wdm_halo_id": [1, 1],
+            "has_wdm_counterpart": [True, True],
+        }
+    )
+    write_table(conn, reverse_matches, "silver.cdm_wdm_matches")
 
     protohalos = pl.DataFrame(
         {
-            "halo_id": [1, 2, 3, 4, 5],
-            "simulation_id": ["wdm_512_z39_fixed"] * 4 + ["cdm_512_z39_fixed"],
-            "cosmology": ["WDM", "WDM", "WDM", "WDM", "CDM"],
-            "has_protohalo_data": [True, True, False, True, False],
-            "sphericity_s": [0.5, 0.1, None, 0.5, None],
-            "m_hmm": [1e9, 1e9, None, 1.5e10, None],
+            "halo_id": [1, 2, 3, 4, 5, 6],
+            "simulation_id": ["wdm_512_z39_fixed"] * 4
+            + ["cdm_512_z39_fixed", "wdm_512_z39_fixed"],
+            "cosmology": ["WDM", "WDM", "WDM", "WDM", "CDM", "WDM"],
+            "has_protohalo_data": [True, True, False, True, False, False],
+            "sphericity_s": [0.5, 0.1, None, 0.5, None, None],
+            "m_hmm": [1e9, 1e9, None, 1.5e10, None, None],
         }
     )
-    _ = conn.register("_protos", protohalos)
-    _ = conn.execute("CREATE TABLE silver.protohalos AS SELECT * FROM _protos")
-    _ = conn.unregister("_protos")
+    write_table(conn, protohalos, "silver.protohalos")
 
 
 class TestBuildLabels:
@@ -70,7 +80,7 @@ class TestBuildLabels:
         _setup_silver_tables(mem_conn)
         build_labels(mem_conn, minimal_cfg)
         labels = mem_conn.execute("SELECT * FROM gold.labels").pl()
-        assert len(labels) == 4  # halo 5 (CDM) excluded
+        assert len(labels) == 5  # halo 5 (CDM) excluded
 
     def test_all_label_columns_present(
         self, mem_conn: duckdb.DuckDBPyConnection, minimal_cfg: AppConfig
@@ -83,6 +93,7 @@ class TestBuildLabels:
             "simulation_id",
             "is_spurious_empirical",
             "is_spurious_cdm_match",
+            "is_spurious_cdm_match_bijective",
             "label_agreement",
         }.issubset(set(labels.columns))
 
@@ -120,6 +131,48 @@ class TestBuildLabels:
             "SELECT is_spurious_cdm_match FROM gold.labels WHERE halo_id = 3"
         ).pl()
         assert row["is_spurious_cdm_match"][0] is True
+
+    # --- is_spurious_cdm_match_bijective ---
+
+    def test_bijective_genuine_when_match_is_mutual(
+        self, mem_conn: duckdb.DuckDBPyConnection, minimal_cfg: AppConfig
+    ) -> None:
+        """
+        Halo 1 <-> CDM 10 are each other's best match -> bijective genuine.
+        """
+        _setup_silver_tables(mem_conn)
+        build_labels(mem_conn, minimal_cfg)
+        row = mem_conn.execute(
+            "SELECT is_spurious_cdm_match_bijective FROM gold.labels WHERE halo_id = 1"
+        ).pl()
+        assert row["is_spurious_cdm_match_bijective"][0] is False
+
+    def test_bijective_spurious_when_match_is_one_directional(
+        self, mem_conn: duckdb.DuckDBPyConnection, minimal_cfg: AppConfig
+    ) -> None:
+        """
+        Halo 6 -> CDM 20, but CDM 20's best WDM halo is 1 -> bijective spurious
+        despite is_spurious_cdm_match being genuine.
+        """
+        _setup_silver_tables(mem_conn)
+        build_labels(mem_conn, minimal_cfg)
+        query = (
+            "SELECT is_spurious_cdm_match, is_spurious_cdm_match_bijective "
+            + "FROM gold.labels WHERE halo_id = 6"
+        )
+        row = mem_conn.execute(query).pl()
+        assert row["is_spurious_cdm_match"][0] is False
+        assert row["is_spurious_cdm_match_bijective"][0] is True
+
+    def test_bijective_spurious_when_no_counterpart(
+        self, mem_conn: duckdb.DuckDBPyConnection, minimal_cfg: AppConfig
+    ) -> None:
+        _setup_silver_tables(mem_conn)
+        build_labels(mem_conn, minimal_cfg)
+        row = mem_conn.execute(
+            "SELECT is_spurious_cdm_match_bijective FROM gold.labels WHERE halo_id IN (2, 3)"
+        ).pl()
+        assert row["is_spurious_cdm_match_bijective"].to_list() == [True, True]
 
     # --- is_spurious_empirical ---
 
@@ -222,4 +275,4 @@ class TestBuildLabels:
         build_labels(mem_conn, minimal_cfg)
         build_labels(mem_conn, minimal_cfg)
         labels = mem_conn.execute("SELECT * FROM gold.labels").pl()
-        assert len(labels) == 4
+        assert len(labels) == 5

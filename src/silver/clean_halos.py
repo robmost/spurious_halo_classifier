@@ -13,6 +13,8 @@ import logging
 import duckdb
 import polars as pl
 
+from src.db import write_table
+
 log = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
@@ -177,9 +179,6 @@ def clean_halos(conn: duckdb.DuckDBPyConnection) -> None:
     # on the right-hand side.
     halos = halos.join(sims, on="simulation_id", how="left")
 
-    _ = conn.execute("CREATE SCHEMA IF NOT EXISTS silver")
-    _ = conn.register("_silver_halos", halos)
-    _ = conn.execute("CREATE OR REPLACE TABLE silver.halos AS SELECT * FROM _silver_halos")
-    _ = conn.unregister("_silver_halos")
+    write_table(conn, halos, "silver.halos")
 
     log.info("silver.halos: %d rows written", len(halos))

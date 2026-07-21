@@ -63,10 +63,6 @@ def parse_matches(wdm_cdm_dir: Path, simulation_pair_id: str) -> pl.DataFrame:
     croco_file = _find_croco_file(wdm_cdm_dir)
     rows = _parse_croco(croco_file)
 
-    # Return an empty frame if no rows were parsed
-    if not rows:
-        return _empty_frame()
-
     df = (
         pl.DataFrame(
             rows,
@@ -152,17 +148,3 @@ def _parse_croco(croco_file: Path) -> list[dict[str, int | float | None]]:
                 current_wdm_npart = int(parts[1])
 
     return rows
-
-
-def _empty_frame() -> pl.DataFrame:
-    return pl.DataFrame(
-        schema={
-            "simulation_pair_id": pl.String,
-            "wdm_halo_id": pl.Int64,
-            "wdm_npart": pl.Int64,
-            "cdm_halo_id": pl.Int64,
-            "cdm_npart": pl.Int64,
-            "n_shared": pl.Int64,
-            "merit": pl.Float64,
-        }
-    )

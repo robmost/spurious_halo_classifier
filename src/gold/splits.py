@@ -17,7 +17,7 @@ Three split types are implemented:
                       classifier failure is expected and worth quantifying.
 
 All splits are stratified on is_spurious_cdm_match to preserve the high fraction (~81%)
-of spurious CDM haloes across train, val, and test. Val is always in-distribution (carved
+of spurious WDM haloes across train, val, and test. Val is always in-distribution (carved
 from the train simulation) so it can be used for GridSearchCV hyperparameter
 tuning without leaking test information.
 
@@ -34,6 +34,7 @@ import polars as pl
 from sklearn.model_selection import train_test_split
 
 from src.config import AppConfig, SplitConfig
+from src.db import write_table
 
 log = logging.getLogger(__name__)
 
@@ -58,10 +59,13 @@ def build_splits(conn: duckdb.DuckDBPyConnection, cfg: AppConfig) -> None:
 
     # Fetch halo IDs and primary label for stratification.
     # is_spurious_cdm_match is used for stratification only, it is not written to output.
+    # ORDER BY makes split assignment reproducible: without it the seed acts on
+    # whatever row order DuckDB happens to return, which changes across rebuilds.
     labels: pl.DataFrame = conn.execute("""
         SELECT halo_id, simulation_id, is_spurious_cdm_match
         FROM gold.labels
         WHERE is_spurious_cdm_match IS NOT NULL
+        ORDER BY simulation_id, halo_id
     """).pl()
 
     splits: list[pl.DataFrame] = []
@@ -90,9 +94,7 @@ def build_splits(conn: duckdb.DuckDBPyConnection, cfg: AppConfig) -> None:
         ["split_name", "halo_id", "simulation_id", "split_role"]
     )
 
-    _ = conn.register("_gold_splits", result)
-    _ = conn.execute("CREATE OR REPLACE TABLE gold.train_test_splits AS SELECT * FROM _gold_splits")
-    _ = conn.unregister("_gold_splits")
+    write_table(conn, result, "gold.train_test_splits")
 
     log.info("gold.train_test_splits: %d rows written", len(result))
     _log_split_summary(result)
@@ -210,7 +212,8 @@ def _build_cross_split(
         random_state=random_seed,
     )
 
-    roles = ["val" if i in set(idx_val) else "train" for i in range(len(train_sim_halos))]
+    val_idx_set = set(idx_val)
+    roles = ["val" if i in val_idx_set else "train" for i in range(len(train_sim_halos))]
 
     train_val = train_sim_halos.with_columns(
         pl.lit(split_name).alias("split_name"),

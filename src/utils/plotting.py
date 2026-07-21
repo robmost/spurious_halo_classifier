@@ -49,3 +49,7 @@ def apply_style() -> None:
         log.warning("Style file not found at '%s'; using matplotlib defaults.", STYLE_PATH)
         return
     plt.style.use(str(STYLE_PATH))
+    # numpy 2.0 compatibility: mplstyle parsing can leave rcParams values as
+    # 1-element numpy arrays, and float(1d_array) raises TypeError in
+    # numpy>=2.0. Assign a plain float so downstream plotting never trips.
+    plt.rcParams["patch.linewidth"] = 1.0

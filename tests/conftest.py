@@ -22,6 +22,7 @@ from src.config import (
     SplitConfig,
     SplitsConfig,
 )
+from src.db import create_schemas
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
 
@@ -32,8 +33,7 @@ def mem_conn() -> Generator[duckdb.DuckDBPyConnection, None, None]:
     In-memory DuckDB connection with bronze, silver, and gold schemas created.
     """
     conn = duckdb.connect(":memory:")
-    for schema in ("bronze", "silver", "gold"):
-        _ = conn.execute(f"CREATE SCHEMA IF NOT EXISTS {schema}")
+    create_schemas(conn)
     yield conn
     conn.close()
 

@@ -6,10 +6,7 @@ Invoked by `make silver` as `python -m src.silver.build_silver`.
 Calls the three silver modules in dependency order, then builds
 silver.simulation_pairs from config metadata.
 
-The DuckDB ingestion follows the same pattern:
-    1. Register a virtual table (view) from a DataFrame
-    2. Create a table from the virtual table
-    3. Unregister the virtual table
+All tables are written through db.write_table.
 """
 
 from __future__ import annotations
@@ -20,7 +17,7 @@ import duckdb
 import polars as pl
 
 from src.config import AppConfig, configure_logging, load_config
-from src.db import get_connection, log_row_counts
+from src.db import get_connection, log_row_counts, write_table
 from src.silver.clean_halos import clean_halos
 from src.silver.filter_matches import filter_matches
 from src.silver.join_protohalos import join_protohalos
@@ -118,9 +115,7 @@ def _build_simulation_pairs(conn: duckdb.DuckDBPyConnection, cfg: AppConfig) -> 
         },
     )
 
-    _ = conn.register("_sim_pairs", df)
-    _ = conn.execute("CREATE OR REPLACE TABLE silver.simulation_pairs AS SELECT * FROM _sim_pairs")
-    _ = conn.unregister("_sim_pairs")
+    write_table(conn, df, "silver.simulation_pairs")
     log.info("silver.simulation_pairs: %d rows written", len(rows))
 
 
@@ -128,6 +123,7 @@ _SILVER_TABLES = [
     "silver.halos",
     "silver.protohalos",
     "silver.wdm_cdm_matches",
+    "silver.cdm_wdm_matches",
     "silver.simulation_pairs",
 ]
 

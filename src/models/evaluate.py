@@ -12,6 +12,7 @@ created and returned.
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from pathlib import Path
 
 import joblib
@@ -32,7 +33,9 @@ from sklearn.metrics import (
 )
 from sklearn.pipeline import Pipeline
 
-from src.models.mlp import MLP, build_model, get_mlp
+from src.gold.features import NULLABLE_FEATURES
+from src.models.mlp import MLP, MLPPredictor
+from src.models.sklearn_models import PrefitSoftVoting
 from src.utils.plotting import apply_style
 
 log = logging.getLogger(__name__)
@@ -92,6 +95,86 @@ def compute_metrics(
         ),
         "test_recall_genuine": float(recall_score(y_true, y_pred, pos_label=0, zero_division=0)),  # pyright: ignore[reportArgumentType]
     }
+
+
+def tune_threshold_max_f1(y_true: np.ndarray, y_pred_proba: np.ndarray) -> float:
+    """
+    Return the decision threshold that maximises spurious-class F1.
+
+    Tuned on validation predictions so that different class_weight choices
+    across models are compared at their own best operating point rather than
+    a fixed 0.5.
+    """
+    precision, recall, thresholds = precision_recall_curve(y_true, y_pred_proba)
+    # precision/recall have one more entry than thresholds; drop the last.
+    p, r = precision[:-1], recall[:-1]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        f1 = np.where(p + r > 0, 2 * p * r / (p + r), 0.0)
+    return float(thresholds[int(np.argmax(f1))])
+
+
+# Mass-bin edges (log10 M / h^-1 Msun) for the fixed-mass evaluation. The
+# lowest bins are dominated by sub-100-particle haloes; the highest by the
+# genuine population.
+MASS_BIN_EDGES: np.ndarray = np.arange(8.0, 11.0, 0.5)
+
+# log10(100): haloes below 100 particles are noise-dominated in AHF
+# properties and ~97% spurious; metrics are reported separately above this.
+_LOG10_NPART_FLOOR: float = 2.0
+
+
+def mass_binned_auc(
+    y_true: np.ndarray,
+    y_pred_proba: np.ndarray,
+    log10_m200: np.ndarray,
+    edges: np.ndarray = MASS_BIN_EDGES,
+    min_count: int = 50,
+) -> dict[str, float]:
+    """
+    ROC-AUC within fixed mass bins — the mass-controlled view of performance.
+
+    Within a narrow bin, mass carries almost no ranking information, so any
+    AUC above 0.5 here measures signal beyond mass. Bins with fewer than
+    min_count haloes or a single class are skipped.
+    """
+    out: dict[str, float] = {}
+    for lo, hi in zip(edges[:-1], edges[1:]):
+        mask = (log10_m200 >= lo) & (log10_m200 < hi)
+        if int(mask.sum()) < min_count or len(np.unique(y_true[mask])) < 2:
+            continue
+        out[f"test_auc_mass_{lo:.1f}-{hi:.1f}"] = float(
+            roc_auc_score(y_true[mask], y_pred_proba[mask])
+        )
+    return out
+
+
+def compute_test_metrics(
+    y_true: np.ndarray,
+    y_pred_proba: np.ndarray,
+    log10_m200: np.ndarray,
+    log10_npart: np.ndarray,
+    threshold: float,
+) -> dict[str, float]:
+    """
+    Full test-set metric suite logged for every model:
+
+      - test_*: whole test set at the val-tuned threshold
+      - test100_*: restricted to haloes with >= 100 particles, where AHF
+        properties are trustworthy and the class balance is non-trivial
+      - test_auc_mass_*: mass-binned AUC (signal beyond mass)
+    """
+    metrics = compute_metrics(y_true, y_pred_proba, threshold=threshold)
+    metrics["val_tuned_threshold"] = threshold
+
+    mask = log10_npart >= _LOG10_NPART_FLOOR
+    if len(np.unique(y_true[mask])) == 2:
+        regime = compute_metrics(y_true[mask], y_pred_proba[mask], threshold=threshold)
+        metrics.update({f"test100_{k.removeprefix('test_')}": v for k, v in regime.items()})
+        metrics["test100_prevalence"] = float(y_true[mask].mean())
+        metrics["test100_n"] = float(mask.sum())
+
+    metrics.update(mass_binned_auc(y_true, y_pred_proba, log10_m200))
+    return metrics
 
 
 # ---------------------------------------------------------------------------
@@ -264,76 +347,111 @@ def plot_confusion_matrix(
 # ---------------------------------------------------------------------------
 
 
-def load_model(path: str | Path) -> Pipeline:
+@dataclass
+class SklearnBundle:
+    """A fitted sklearn model with its feature contract and tuned threshold."""
+
+    pipeline: Pipeline | PrefitSoftVoting
+    feature_cols: list[str]
+    threshold: float
+    model: str
+    split_name: str
+
+    def predict_proba(self, X: np.ndarray) -> np.ndarray:
+        """Class probabilities; X columns must match feature_cols."""
+        if X.shape[1] != len(self.feature_cols):
+            raise ValueError(
+                f"Expected {len(self.feature_cols)} feature columns "
+                + f"({self.feature_cols}), got {X.shape[1]}"
+            )
+        return self.pipeline.predict_proba(X)
+
+    def predict(self, X: np.ndarray) -> np.ndarray:
+        """Binary predictions at the val-tuned threshold."""
+        return (self.predict_proba(X)[:, 1] >= self.threshold).astype(int)
+
+
+def load_model(path: str | Path) -> SklearnBundle:
     """
-    Load a saved sklearn pipeline from disk.
+    Load a saved sklearn model bundle from disk.
 
-    Parameters
-    ----------
-    path:
-        Path to a joblib file produced by train_sklearn.py.
-
-    Returns
-    -------
-    Pipeline
-        The fitted sklearn pipeline.
+    Bundles are written by train_sklearn.py and contain the fitted pipeline,
+    the feature columns it was trained on, and the val-tuned threshold.
 
     Raises
     ------
     FileNotFoundError
         If the file does not exist at the given path.
+    TypeError
+        If the file is a legacy bare-pipeline artefact (retrain to fix).
     """
     path = Path(path)
     if not path.exists():
         raise FileNotFoundError(f"Model file not found: '{path}'")
-    pipeline: Pipeline = joblib.load(path)
-    log.info("Loaded model from '%s'", path)
-    return pipeline
+    raw = joblib.load(path)
+    if not isinstance(raw, dict) or "pipeline" not in raw:
+        raise TypeError(
+            f"'{path}' is a legacy artefact without a feature contract; "
+            + "re-run `make train` to regenerate bundles."
+        )
+    bundle = SklearnBundle(**raw)
+    log.info("Loaded model bundle from '%s'", path)
+    return bundle
 
 
 def load_mlp_model(
-    name: str,
     path: str | Path,
     device: torch.device | None = None,
-) -> MLP:
+) -> MLPPredictor:
     """
-    Load a saved MLP state dict and return a ready-to-use model.
+    Load a saved MLP bundle and return a ready-to-use predictor.
 
-    Reconstructs the MLP architecture from the registry spec, loads the
-    saved state dict, and sets the model to eval mode.
-
-    Parameters
-    ----------
-    name:
-        MLP variant name (e.g. 'mlp_impute', 'mlp_mask'). Must be a key
-        in MLP_REGISTRY.
-    path:
-        Path to the .pt state dict file produced by train_pytorch.py.
-    device:
-        Device to load the model onto. Defaults to CPU if not specified.
-
-    Returns
-    -------
-    MLP
-        Loaded MLP in eval mode, ready for inference.
+    The bundle (written by train_pytorch.py) carries the architecture,
+    weights, scaler statistics, feature contract, and tuned threshold, so
+    the returned MLPPredictor accepts raw feature arrays directly.
 
     Raises
     ------
     FileNotFoundError
-        If the state dict file does not exist.
+        If the bundle file does not exist.
+    TypeError
+        If the file is a legacy bare state dict (retrain to fix).
     """
     path = Path(path)
     if not path.exists():
-        raise FileNotFoundError(f"MLP state dict not found: '{path}'")
+        raise FileNotFoundError(f"MLP bundle not found: '{path}'")
 
     if device is None:
         device = torch.device("cpu")
 
-    spec = get_mlp(name)
-    model = build_model(spec)
-    state_dict = torch.load(path, map_location=device, weights_only=True)
-    _ = model.load_state_dict(state_dict)
+    # Always unpickle onto CPU, then move only the network to the requested
+    # device: the scaler statistics stay CPU-side (they are consumed as numpy
+    # by the preprocessing), so nothing calls .numpy() on an accelerator tensor.
+    # weights_only=True stays on — the bundle holds tensors plus primitives
+    # (str/list/float/bool), all of which the safe unpickler supports.
+    bundle = torch.load(path, map_location="cpu", weights_only=True)
+    if "feature_cols" not in bundle:
+        raise TypeError(
+            f"'{path}' is a legacy state dict without a preprocessing contract; "
+            + "re-run `make train` to regenerate bundles."
+        )
+
+    model = MLP(
+        input_dim=len(bundle["feature_cols"])
+        + (len(NULLABLE_FEATURES) if bundle["use_mask"] else 0),
+        hidden_dims=bundle["hidden_dims"],
+        dropout=bundle["dropout"],
+    )
+    _ = model.load_state_dict(bundle["state_dict"])
     _ = model.to(device)
-    _ = model.eval()
-    log.info("Loaded MLP '%s' from '%s'", name, path)
-    return model
+
+    predictor = MLPPredictor(
+        model=model,
+        feature_cols=bundle["feature_cols"],
+        scaler_mean=bundle["scaler_mean"].detach().cpu().numpy(),
+        scaler_std=bundle["scaler_std"].detach().cpu().numpy(),
+        use_mask=bundle["use_mask"],
+        threshold=bundle["threshold"],
+    )
+    log.info("Loaded MLP bundle '%s' from '%s'", bundle.get("model", "?"), path)
+    return predictor

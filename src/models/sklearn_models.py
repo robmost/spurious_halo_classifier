@@ -5,31 +5,32 @@ Each factory function returns a ModelSpec containing a configured sklearn
 Pipeline and its hyperparameter grid for GridSearchCV. No training logic
 lives here.
 
-Three models are defined and registered:
+Registered models:
 
-  - lr:    Logistic regression. Interpretable baseline. Requires imputation
-           and scaling because protohalo features are nullable and LR is
-           sensitive to feature scale.
+  - mass:  Mass-only baseline. Logistic regression on log10_m200 alone.
+           Every other model's metrics should be read as the improvement
+           over this zero-effort reference.
+
+  - lr:    Logistic regression (elastic net). Interpretable baseline.
+           Requires imputation and scaling because protohalo features are
+           nullable and LR is sensitive to feature scale.
 
   - rf:    Random Forest. Fast to tune, provides Gini feature importances.
            Requires imputation; tree-based models are scale-invariant.
 
-  - gbm:    HistGradientBoostingClassifier. Best expected performance on tabular
+  - gbm:   HistGradientBoostingClassifier. Best expected performance on tabular
            data. Handles NaN natively, so no imputer is needed.
 
-A fourth model is available but not in the registry:
-
-  - ensemble:    Soft-voting ensemble of lr, rf, and gbm. Assembled in
-                 train_sklearn.py after GridSearchCV tunes the base models.
-                 Not in MODEL_REGISTRY because it requires the tuned base
-                 pipelines as arguments rather than being self-contained.
+The soft-voting ensemble is assembled in train_sklearn.py from the already
+refit base pipelines (PrefitSoftVoting below); it is not fit again.
 
 Preprocessing is bundled into each Pipeline so that imputation and scaling
 are never fit on val or test data — GridSearchCV refits the full pipeline
 on the training fold only.
 
-Nullable features (protohalo): sphericity_s, log10_m_hmm, a_hmm.
-All other features are guaranteed non-null by the gold pipeline.
+Nullable features (protohalo): sphericity_s, log10_m_hmm, a_hmm (see
+NULLABLE_FEATURES in gold/features.py). All other features are guaranteed
+non-null by the gold pipeline.
 """
 
 from __future__ import annotations
@@ -37,20 +38,17 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
+import numpy as np
 from sklearn.ensemble import (
     HistGradientBoostingClassifier,
     RandomForestClassifier,
-    VotingClassifier,
 )
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import StandardScaler
+from sklearn.preprocessing import FunctionTransformer, StandardScaler
 
-# Random state for all models. Controls internal model randomness (tree
-# building, weight initialisation).
-# NOTE: this is separate from the data split seed, which lives in config.yaml.
-_RANDOM_STATE: int = 55667788
+from src.models.common import MODEL_RANDOM_STATE
 
 
 @dataclass
@@ -80,24 +78,42 @@ class ModelSpec:
 # ---------------------------------------------------------------------------
 
 
+def _select_first_column(X: np.ndarray) -> np.ndarray:
+    """Reduce the input to its first column (module-level so joblib can pickle it)."""
+    return X[:, [0]]
+
+
+def mass_baseline() -> ModelSpec:
+    """
+    Mass-only reference model: logistic regression on a single feature.
+
+    The training script feeds this model X sliced to log10_m200 only (the
+    selector guards against wider input). No grid — the point is a fixed,
+    zero-effort baseline that all other models are compared against.
+    """
+    pipeline = Pipeline(
+        [
+            ("select_mass", FunctionTransformer(_select_first_column)),
+            ("scaler", StandardScaler()),
+            ("classifier", LogisticRegression(random_state=MODEL_RANDOM_STATE)),
+        ]
+    )
+    return ModelSpec(name="mass", pipeline=pipeline, param_grid={})
+
+
 def logistic_regression() -> ModelSpec:
     """
-    Logistic regression pipeline with imputation and standard scaling.
+    Logistic regression pipeline with imputation, scaling, and elastic net.
 
-    Uses the saga solver, which supports the full range of l1_ratio values.
-    l1_ratio=0.0 gives pure L2 regularisation; l1_ratio=1.0 gives pure L1;
-    values between give elastic net, combining sparsity and shrinkage.
+    penalty='elasticnet' with the saga solver makes the l1_ratio grid
+    meaningful: l1_ratio=0.0 is pure L2, 1.0 is pure L1, values between mix
+    sparsity and shrinkage.
 
     Imputation uses the column mean, which is appropriate for protohalo features
     whose missingness is not random (halos with no protohalo record are
     structurally different), so mean imputation is a deliberate simplification
     that keeps the model comparable to RF and GBM. SHAP analysis will reveal
     whether imputed features drive predictions.
-
-    Returns
-    -------
-    ModelSpec
-        name='lr', pipeline with SimpleImputer -> StandardScaler -> LogisticRegression.
     """
     pipeline = Pipeline(
         [
@@ -107,8 +123,10 @@ def logistic_regression() -> ModelSpec:
                 "classifier",
                 LogisticRegression(
                     solver="saga",
+                    penalty="elasticnet",
+                    l1_ratio=0.5,
                     max_iter=2000,
-                    random_state=_RANDOM_STATE,
+                    random_state=MODEL_RANDOM_STATE,
                 ),
             ),
         ]
@@ -132,10 +150,10 @@ def random_forest() -> ModelSpec:
     Cost-complexity pruning (ccp_alpha) is included in the grid to prevent
     individual trees from overfitting, particularly on the minority class.
 
-    Returns
-    -------
-    ModelSpec
-        name='rf', pipeline with SimpleImputer -> RandomForestClassifier.
+    n_estimators is fixed at 500 rather than swept: performance is flat in
+    tree count at this data size, and sweeping it tripled the search cost.
+    The grid runs single-threaded per fit; the search parallelises across
+    candidates instead (n_jobs=-1 on GridSearchCV in train_sklearn.py).
     """
     pipeline = Pipeline(
         [
@@ -143,15 +161,14 @@ def random_forest() -> ModelSpec:
             (
                 "classifier",
                 RandomForestClassifier(
-                    n_jobs=-1,
-                    random_state=_RANDOM_STATE,
+                    n_estimators=500,
+                    random_state=MODEL_RANDOM_STATE,
                 ),
             ),
         ]
     )
 
     param_grid = {
-        "classifier__n_estimators": [200, 500, 1000],
         "classifier__max_depth": [None, 10, 20],
         "classifier__min_samples_leaf": [1, 5, 20],
         "classifier__max_features": ["sqrt", 0.5],
@@ -168,18 +185,13 @@ def gradient_boosted_trees() -> ModelSpec:
 
     Handles NaN natively, so no imputer is needed. Faster and more memory-efficient
     than GradientBoostingClassifier at this dataset size.
-
-    Returns
-    -------
-    ModelSpec
-        name='gbm', pipeline with HistGradientBoostingClassifier only.
     """
     pipeline = Pipeline(
         [
             (
                 "classifier",
                 HistGradientBoostingClassifier(
-                    random_state=_RANDOM_STATE,
+                    random_state=MODEL_RANDOM_STATE,
                 ),
             ),
         ]
@@ -196,66 +208,44 @@ def gradient_boosted_trees() -> ModelSpec:
     return ModelSpec(name="gbm", pipeline=pipeline, param_grid=param_grid)
 
 
-def voting_ensemble(
-    base_pipelines: list[tuple[str, Pipeline]],
-) -> ModelSpec:
+# ---------------------------------------------------------------------------
+# Ensemble
+# ---------------------------------------------------------------------------
+
+
+class PrefitSoftVoting:
     """
-    Soft-voting ensemble of pre-configured base pipelines.
+    Soft-voting ensemble over already-fitted pipelines.
 
-    Takes pipelines that already have their best hyperparameters set (via
-    GridSearchCV in train_sklearn.py) and wraps them in a VotingClassifier.
-    The ensemble is then fit on the combined train+val set, at which point
-    VotingClassifier clones and fits each sub-pipeline internally.
-
-    Not in MODEL_REGISTRY. To be assembled in train_sklearn.py after base models
-    are tuned, so it requires arguments rather than being self-contained.
-
-    Parameters
-    ----------
-    base_pipelines:
-        List of (name, pipeline) tuples where each pipeline has best params
-        set but is not yet fitted. Typically [('lr', ...), ('rf', ...), ('gbm', ...)].
-
-    Returns
-    -------
-    ModelSpec
-        name='ensemble', no param_grid (ensemble is not tuned separately).
+    VotingClassifier refits every base estimator, which would train each base
+    model a third time for identical results. Soft voting is just the mean of
+    predict_proba, so this wrapper averages the refit pipelines directly.
+    Picklable via joblib like any fitted estimator.
     """
-    vc = VotingClassifier(estimators=base_pipelines, voting="soft", n_jobs=-1)
-    pipeline = Pipeline([("classifier", vc)])  # pyright: ignore[reportArgumentType]
-    return ModelSpec(name="ensemble", pipeline=pipeline, param_grid={})
+
+    def __init__(self, estimators: list[tuple[str, Pipeline]]) -> None:
+        self.estimators: list[tuple[str, Pipeline]] = estimators
+
+    def predict_proba(self, X: np.ndarray) -> np.ndarray:
+        probas = [pipeline.predict_proba(X) for _, pipeline in self.estimators]
+        return np.mean(probas, axis=0)
+
+    def predict(self, X: np.ndarray, threshold: float = 0.5) -> np.ndarray:
+        return (self.predict_proba(X)[:, 1] >= threshold).astype(int)
 
 
 # ---------------------------------------------------------------------------
 # Registry
 # ---------------------------------------------------------------------------
 
-# Maps CLI model names to factory functions.
+# Maps CLI model names to factory functions. Order is training order; the
+# ensemble additionally requires lr, rf, and gbm in the same invocation.
 MODEL_REGISTRY: dict[str, Callable[[], ModelSpec]] = {
+    "mass": mass_baseline,
     "lr": logistic_regression,
     "rf": random_forest,
     "gbm": gradient_boosted_trees,
 }
 
-
-def get_model(name: str) -> ModelSpec:
-    """
-    Instantiate a ModelSpec by name.
-
-    Parameters
-    ----------
-    name:
-        One of 'lr', 'rf', 'gbm'.
-
-    Returns
-    -------
-    ModelSpec
-
-    Raises
-    ------
-    ValueError
-        If name is not in the registry.
-    """
-    if name not in MODEL_REGISTRY:
-        raise ValueError(f"Unknown model '{name}'. Valid options: {list(MODEL_REGISTRY)}")
-    return MODEL_REGISTRY[name]()
+# Base models combined into the soft-voting ensemble.
+ENSEMBLE_BASE_NAMES: list[str] = ["lr", "rf", "gbm"]

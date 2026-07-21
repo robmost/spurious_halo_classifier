@@ -20,7 +20,16 @@ per-halo ground truth. It serves as the baseline label only.
                          above the merit threshold in the matched simulation pair. Independent of
                          sphericity, avoiding the circularity in the empirical approach.
 
-CDM haloes receive null for both labels. They are the reference population,
+A third, diagnostic label tightens the second:
+
+- is_spurious_cdm_match_bijective: as above, but the match must also be mutual —
+                         the WDM halo's best CDM counterpart must have this WDM
+                         halo as its own best counterpart in the CDM->WDM
+                         direction. Guards against a WDM halo "borrowing" a CDM
+                         counterpart that really belongs to a different halo.
+                         Not used for training; a label-robustness check.
+
+CDM haloes are excluded from this table. They are the reference population,
 not training examples.
 """
 
@@ -32,6 +41,7 @@ import duckdb
 import polars as pl
 
 from src.config import AppConfig
+from src.db import write_table
 
 log = logging.getLogger(__name__)
 
@@ -60,6 +70,8 @@ def build_labels(conn: duckdb.DuckDBPyConnection, cfg: AppConfig) -> None:
     # Join WDM protohalos with CDM counterpart information via simulation_pairs.
     # A left join ensures WDM haloes absent from wdm_cdm_matches are retained
     # with null has_cdm_counterpart, which maps to is_spurious_cdm_match=True.
+    # The second left join pulls the reverse direction: the best WDM halo of
+    # this halo's best CDM counterpart, for the mutual-best-match check.
     df: pl.DataFrame = conn.execute("""
         SELECT
             h.halo_id,
@@ -67,13 +79,17 @@ def build_labels(conn: duckdb.DuckDBPyConnection, cfg: AppConfig) -> None:
             h.has_protohalo_data,
             h.sphericity_s,
             h.m_hmm,
-            m.has_cdm_counterpart
+            m.has_cdm_counterpart,
+            cw.best_wdm_halo_id AS counterpart_best_wdm_halo_id
         FROM silver.protohalos h
         LEFT JOIN silver.simulation_pairs sp
             ON h.simulation_id = sp.wdm_simulation_id
         LEFT JOIN silver.wdm_cdm_matches m
             ON sp.simulation_pair_id = m.simulation_pair_id
             AND h.halo_id = m.wdm_halo_id
+        LEFT JOIN silver.cdm_wdm_matches cw
+            ON m.simulation_pair_id = cw.simulation_pair_id
+            AND m.best_cdm_halo_id = cw.cdm_halo_id
         WHERE h.cosmology = 'WDM'
     """).pl()
 
@@ -101,6 +117,18 @@ def build_labels(conn: duckdb.DuckDBPyConnection, cfg: AppConfig) -> None:
         (~pl.col("has_cdm_counterpart").fill_null(False)).alias("is_spurious_cdm_match")
     )
 
+    # --- is_spurious_cdm_match_bijective ---
+    # Genuine only if matched AND the counterpart's own best WDM halo is this
+    # halo (mutual best match). One-directional matches count as spurious.
+    df = df.with_columns(
+        (
+            ~(
+                pl.col("has_cdm_counterpart").fill_null(False)
+                & (pl.col("counterpart_best_wdm_halo_id") == pl.col("halo_id"))
+            ).fill_null(False)
+        ).alias("is_spurious_cdm_match_bijective")
+    )
+
     # --- label_agreement ---
     # Null if either label is null; Polars == propagates nulls naturally.
     df = df.with_columns(
@@ -116,14 +144,12 @@ def build_labels(conn: duckdb.DuckDBPyConnection, cfg: AppConfig) -> None:
             "simulation_id",
             "is_spurious_empirical",
             "is_spurious_cdm_match",
+            "is_spurious_cdm_match_bijective",
             "label_agreement",
         ]
     )
 
-    _ = conn.execute("CREATE SCHEMA IF NOT EXISTS gold")
-    _ = conn.register("_gold_labels", labels)
-    _ = conn.execute("CREATE OR REPLACE TABLE gold.labels AS SELECT * FROM _gold_labels")
-    _ = conn.unregister("_gold_labels")
+    write_table(conn, labels, "gold.labels")
 
     n_total = len(labels)
     n_null_emp = int(labels["is_spurious_empirical"].is_null().sum())
@@ -131,6 +157,7 @@ def build_labels(conn: duckdb.DuckDBPyConnection, cfg: AppConfig) -> None:
     n_null_agree = int(labels["label_agreement"].is_null().sum())
     n_spurious_emp = int(labels["is_spurious_empirical"].fill_null(False).sum())
     n_spurious_cdm = int(labels["is_spurious_cdm_match"].fill_null(False).sum())
+    n_spurious_bij = int(labels["is_spurious_cdm_match_bijective"].fill_null(False).sum())
     n_agree = int(labels["label_agreement"].fill_null(False).sum())
 
     log.info("gold.labels: %d WDM haloes", n_total)
@@ -145,6 +172,11 @@ def build_labels(conn: duckdb.DuckDBPyConnection, cfg: AppConfig) -> None:
         n_spurious_cdm,
         n_total - n_spurious_cdm - n_null_cdm,
         n_null_cdm,
+    )
+    log.info(
+        "  ... bijective variant : %d spurious (%d flipped by mutual-match requirement)",
+        n_spurious_bij,
+        n_spurious_bij - n_spurious_cdm,
     )
     log.info(
         "  label_agreement       : %d agree, %d disagree, %d null",

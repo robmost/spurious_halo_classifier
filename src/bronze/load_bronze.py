@@ -5,12 +5,9 @@ Invoked by `make bronze` as `python -m src.bronze.load_bronze`.
 
 Loops over all simulations and crossmatch configs defined in config.yaml,
 calls the three parsers (parse_ahf_halos, parse_matches, parse_protohalos), and writes the results
-into the four bronze tables in the DuckDB database.
+into the five bronze tables in the DuckDB database.
 
-The DuckDB ingestion follows the same pattern:
-    1. Register a virtual table (view) from a DataFrame
-    2. Create a table from the virtual table
-    3. Unregister the virtual table
+All tables are written through db.write_table.
 """
 
 from __future__ import annotations
@@ -24,7 +21,7 @@ from src.bronze.parse_ahf import parse_ahf_halos
 from src.bronze.parse_matches import parse_matches
 from src.bronze.parse_protohalos import parse_protohalos
 from src.config import AppConfig, configure_logging, load_config
-from src.db import get_connection, log_row_counts
+from src.db import get_connection, log_row_counts, write_table
 
 configure_logging()
 log = logging.getLogger(__name__)
@@ -37,7 +34,7 @@ log = logging.getLogger(__name__)
 
 def load_bronze(cfg: AppConfig) -> None:
     """
-    Populate all four bronze tables from raw data files described in cfg.
+    Populate all five bronze tables from raw data files described in cfg.
 
     All tables are dropped and recreated on each run, bronze is idempotent
     (i.e. same output regardless of how many times it is run).
@@ -54,6 +51,7 @@ def load_bronze(cfg: AppConfig) -> None:
         _load_ahf_halos(conn, cfg)
         _load_protohalo_shapes(conn, cfg)
         _load_wdm_cdm_matches(conn, cfg)
+        _load_cdm_wdm_matches(conn, cfg)
         log_row_counts(conn, _BRONZE_TABLES, "Bronze")
     finally:
         conn.close()
@@ -94,9 +92,7 @@ def _load_simulations(conn: duckdb.DuckDBPyConnection, cfg: AppConfig) -> None:
             "raw_file_path": pl.String,
         },
     )
-    _ = conn.register("_sims", df)
-    _ = conn.execute("CREATE OR REPLACE TABLE bronze.simulations AS SELECT * FROM _sims")
-    _ = conn.unregister("_sims")
+    write_table(conn, df, "bronze.simulations")
     log.info("bronze.simulations: %d rows written", len(rows))
 
 
@@ -111,9 +107,7 @@ def _load_ahf_halos(conn: duckdb.DuckDBPyConnection, cfg: AppConfig) -> None:
         frames.append(df)
         log.info("  -> %d rows", len(df))
     combined = pl.concat(frames)
-    _ = conn.register("_ahf", combined)
-    _ = conn.execute("CREATE OR REPLACE TABLE bronze.ahf_halos AS SELECT * FROM _ahf")
-    _ = conn.unregister("_ahf")
+    write_table(conn, combined, "bronze.ahf_halos")
 
 
 def _load_protohalo_shapes(conn: duckdb.DuckDBPyConnection, cfg: AppConfig) -> None:
@@ -127,9 +121,7 @@ def _load_protohalo_shapes(conn: duckdb.DuckDBPyConnection, cfg: AppConfig) -> N
         frames.append(df)
         log.info("  -> %d rows", len(df))
     combined = pl.concat(frames)
-    _ = conn.register("_proto", combined)
-    _ = conn.execute("CREATE OR REPLACE TABLE bronze.protohalo_shapes AS SELECT * FROM _proto")
-    _ = conn.unregister("_proto")
+    write_table(conn, combined, "bronze.protohalo_shapes")
 
 
 def _load_wdm_cdm_matches(conn: duckdb.DuckDBPyConnection, cfg: AppConfig) -> None:
@@ -138,14 +130,35 @@ def _load_wdm_cdm_matches(conn: duckdb.DuckDBPyConnection, cfg: AppConfig) -> No
     """
     frames = []
     for cm in cfg.crossmatch:
-        log.info("Parsing crossmatch for %s ...", cm.id)
+        log.info("Parsing WDM->CDM crossmatch for %s ...", cm.id)
         df = parse_matches(cm.wdm_cdm_path, cm.id)
         frames.append(df)
         log.info("  -> %d rows", len(df))
     combined = pl.concat(frames)
-    _ = conn.register("_matches", combined)
-    _ = conn.execute("CREATE OR REPLACE TABLE bronze.wdm_cdm_matches AS SELECT * FROM _matches")
-    _ = conn.unregister("_matches")
+    write_table(conn, combined, "bronze.wdm_cdm_matches")
+
+
+def _load_cdm_wdm_matches(conn: duckdb.DuckDBPyConnection, cfg: AppConfig) -> None:
+    """
+    Parse CDM->WDM crossmatch files for all configs and write bronze.cdm_wdm_matches.
+
+    In these files the primary halo is the CDM one, so the parser's generic
+    primary/counterpart columns are swapped back to their physical meaning.
+    """
+    swap = {
+        "wdm_halo_id": "cdm_halo_id",
+        "wdm_npart": "cdm_npart",
+        "cdm_halo_id": "wdm_halo_id",
+        "cdm_npart": "wdm_npart",
+    }
+    frames = []
+    for cm in cfg.crossmatch:
+        log.info("Parsing CDM->WDM crossmatch for %s ...", cm.id)
+        df = parse_matches(cm.cdm_wdm_path, cm.id).rename(swap)
+        frames.append(df)
+        log.info("  -> %d rows", len(df))
+    combined = pl.concat(frames)
+    write_table(conn, combined, "bronze.cdm_wdm_matches")
 
 
 _BRONZE_TABLES = [
@@ -153,6 +166,7 @@ _BRONZE_TABLES = [
     "bronze.ahf_halos",
     "bronze.protohalo_shapes",
     "bronze.wdm_cdm_matches",
+    "bronze.cdm_wdm_matches",
 ]
 
 
