@@ -23,12 +23,7 @@ This project explores the effects of replacing the empirical cut with a trained 
 
 ### The mass-only baseline sets the bar
 
-With ~82% of WDM haloes spurious and the label inheriting strong mass dependence
-below the free-streaming cutoff, aggregate metrics are nearly saturated before any
-learning happens: a logistic regression on `log10_m200` **alone** reaches
-AP ≈ 0.97–0.98 on every split. All model comparisons below are therefore read as
-the margin over this baseline, and each model is evaluated at its own decision
-threshold tuned on the validation set (max F1).
+With ~82% of WDM haloes spurious and the label inheriting strong mass dependence below the free-streaming cutoff, aggregate metrics are nearly saturated before any learning happens: a logistic regression on `log10_m200` **alone** reaches AP ~ 0.97–0.98 on every split. All model comparisons below are therefore read as the margin over this baseline, and each model is evaluated at its own decision threshold tuned on the validation set (max F1).
 
 ### Model performance
 
@@ -50,71 +45,36 @@ Where:
 - `cross_softening`: train on fixed softening, test on tidal adaptive softening
 - `cross_z_ini`: train on z_ini=39, test on z_ini=99
 
-The best model beats the mass baseline by at most ~0.007 AP in aggregate — which is
-exactly why the aggregate view is the wrong lens for this problem. Absolute box
-positions (`x/y/z_norm`) are deliberately **not** model features: all simulations
-share initial-condition phases, so a position-only predictor transfers across the
-"independent" test simulations with AUC ≈ 0.7.
+The best model beats the mass baseline by at most ~0.007 AP in aggregate, which is exactly why the aggregate view is the wrong lens for this problem. Absolute box positions (`x/y/z_norm`) are deliberately **not** model features: all simulations share initial-condition phases, so a position-only predictor transfers across the "independent" test simulations with AUC ~ 0.7.
 
 ### The interesting result: signal beyond mass
 
 Three views remove the mass saturation (notebooks 05 and 07):
 
-1. **≥100-particle regime.** Below 100 particles AHF properties are noise-dominated
-   and ~97% of haloes are spurious. Above it, the class balance is nearly even
-   (~52% spurious) and classification is a real problem. The RF holds
-   AP ≈ 0.94 / 0.91 / 0.94 there against a prevalence baseline of ~0.52.
-2. **Mass-binned AUC.** Within 0.5-dex mass bins, mass-only ranking collapses
-   (AUC ≈ 0.45–0.50 in the 8.5–9.0 bin) while the RF stays at AUC ≈ 0.69–0.80 in
-   every populated bin — *including on the cross-z_ini test set*. In-bin
-   separation is genuine beyond-mass signal, and it survives both distribution
-   shifts.
-3. **No-mass ablation.** An RF trained with every mass-family feature removed
-   (`log10_m200`, `log10_npart`, `log10_m_hmm`) loses almost nothing in aggregate
-   (AP 0.982 / 0.977 / 0.978) and actually *beats* the full model on
-   cross-softening. Kinematics (velocity dispersion), shape, and environment carry
-   nearly all of the transferable discriminative power.
+1. **≥100-particle regime.** Below 100 particles AHF properties are noise-dominated and ~97% of haloes are spurious. Above it, the class balance is nearly even (~52% spurious) and classification is a real problem. The RF holds AP ~ 0.94 / 0.91 / 0.94 there against a prevalence baseline of ~0.52.
+2. **Mass-binned AUC.** Within 0.5-dex mass bins, mass-only ranking collapses (AUC ~ 0.45–0.50 in the 8.5–9.0 bin) while the RF stays at AUC ~ 0.69–0.80 in every populated bin — *including on the cross-z_ini test set*. In-bin separation is genuine beyond-mass signal, and it survives both distribution shifts.
+3. **No-mass ablation.** An RF trained with every mass-family feature removed (`log10_m200`, `log10_npart`, `log10_m_hmm`) loses almost nothing in aggregate (AP 0.982 / 0.977 / 0.978) and actually *beats* the full model on cross-softening. Kinematics (velocity dispersion), shape, and environment carry nearly all of the transferable discriminative power.
 
 ### SHAP feature importance
 
-`log10_m200` (with collinear `log10_npart`) dominates all models, as expected:
-spurious haloes concentrate near the WDM free-streaming mass scale, and the label
-inherits mass dependence through counterpart availability. `v_disp_sigv` (velocity
-dispersion) is the leading physically distinct signal beyond mass, consistently
-across model families — matching the ablation result above. `sphericity_s`, the
-paper's primary diagnostic, ranks mid-table at best — well below the mass features
-and velocity dispersion: the CDM-match label is not defined by sphericity, and
-~25% of haloes lack protohalo records, diluting its importance. The paper's empirical cut is largely a mass cut in disguise; the
-transferable extra information lives in internal kinematics, not protohalo shape.
+`log10_m200` (with collinear `log10_npart`) dominates all models, as expected: spurious haloes concentrate near the WDM free-streaming mass scale, and the label inherits mass dependence through counterpart availability. `v_disp_sigv` (velocity dispersion) is the leading physically distinct signal beyond mass, consistently across model families — matching the ablation result above. `sphericity_s`, the paper's primary diagnostic, ranks mid-table at best — well below the mass features and velocity dispersion: the CDM-match label is not defined by sphericity, and ~25% of haloes lack protohalo records, diluting its importance. The paper's empirical cut is largely a mass cut in disguise; the transferable extra information lives in internal kinematics, not protohalo shape.
 
 ### Label robustness (notebook 03)
 
-The primary CDM-match label is robust to both of its construction choices: requiring
-the match to be *mutual* (bijective, using the reverse CDM→WDM crossmatch) flips only
-~1% of genuine labels, concentrated at the lowest masses, and the spurious fraction
-moves only weakly across a 15× range of merit thresholds because the best-merit
-distribution is strongly bimodal.
+The primary CDM-match label is robust to both of its construction choices: requiring the match to be *mutual* (bijective, using the reverse CDM→WDM crossmatch) flips only ~1% of genuine labels, concentrated at the lowest masses, and the spurious fraction moves only weakly across a 15× range of merit thresholds because the best-merit distribution is strongly bimodal.
 
 ### Generalisation
 
-The expected structured failure on `cross_z_ini` did not materialise (RF AP drops
-just 0.004 from `within-sim`). The CDM-match label is robust to the initial-redshift
-shift because it is based on particle overlap, not morphology. Both WDM and CDM
-sphericities shift downward at z_ini=99, but the merit criterion is unaffected.
+The expected structured failure on `cross_z_ini` did not materialise (RF AP drops just 0.004 from `within-sim`). The CDM-match label is robust to the initial-redshift shift because it is based on particle overlap, not morphology. Both WDM and CDM sphericities shift downward at z_ini=99, but the merit criterion is unaffected.
 
-Counterintuitively, `cross_softening` degrades more (RF AP drop 0.013). Tidal
-adaptive softening shifts halo formation times and increases the spurious fraction
-near the 100-particle mass limit, creating a harder test distribution — notably,
-the no-mass RF handles that shift better than the full model, consistent with the
-mass–label relation being what shifts.
+Counterintuitively, `cross_softening` degrades more (RF AP drop 0.013). Tidal adaptive softening shifts halo formation times and increases the spurious fraction near the 100-particle mass limit, creating a harder test distribution — notably, the no-mass RF handles that shift better than the full model, consistent with the mass–label relation being what shifts.
 
-Random Forest remains the recommended model; the soft-voting ensemble adds
-negligible diversity.
+Random Forest remains the recommended model; the soft-voting ensemble adds negligible diversity.
 
 ## Tech stack
 
 - **Pipeline**: DuckDB, Polars, NumPy, SciPy
-- **ML**: scikit-learn (LR, RF, GBM, Ensemble), PyTorch (MLP)
+- **ML**: scikit-learn (mass baseline, LR, RF, GBM, Ensemble), PyTorch (MLP)
 - **Interpretability**: SHAP
 - **Experiment tracking**: MLflow
 - **Data architecture**: DuckDB Databricks medallion (bronze -> silver -> gold)
@@ -141,8 +101,7 @@ Raw files (AHF catalogues, HDF5 shapes, MergerTree cross-correlations both direc
  EDA + label robustness + SHAP + generalisation analysis (01–07)
 ```
 
-Make targets are incremental: each layer writes a stamp under `data/.stamps/`
-and only rebuilds when config or that layer's sources change.
+Make targets are incremental: each layer writes a stamp under `data/.stamps/` and only rebuilds when config or that layer's sources change.
 
 ## Getting started
 
@@ -179,18 +138,27 @@ make lint         # ruff + basedpyright
 make test         # pytest with coverage
 ```
 
-Each target depends on the previous layer. `make gold` automatically runs the full bronze -> silver -> gold chain, and `make train` runs everything through to model training.
+Each target depends on the previous layer, and stamp files under `data/.stamps/`
+keep the chain incremental: a layer only rebuilds when config.yaml or that
+layer's sources change.
+
+The no-mass ablation (used in notebook 07) is trained separately:
+
+```bash
+python -m src.models.train_sklearn --model rf --split all --feature-set no_mass
+```
 
 To reset and rebuild from scratch:
 
 ```bash
-make reset        # drop database + remove model artefacts
+make reset        # drop database, stamps, MLflow runs, and model artefacts
 make train        # rebuild everything end-to-end
 ```
 
 ## Notebooks
 
-All notebooks require the full pipeline (`make train`) to have been run first.
+Notebooks 01–04 need the data pipeline (`make gold`); 05–07 additionally need
+the trained models (`make train`, plus the no-mass ablation for notebook 07).
 
 | Notebook | Description |
 | --- | --- |
@@ -227,8 +195,11 @@ All notebooks require the full pipeline (`make train`) to have been run first.
 │   └── workflows/
 │       └── ci.yaml      # lint, type-check, and test on every push
 ├── data/                # .gitkeep — database written here by make bronze
-│   └── raw/             # .gitkeep — place Zenodo data here
-├── models/              # trained model artefacts (tracked in MLflow)
+│   ├── raw/             # .gitkeep — place Zenodo data here
+│   ├── interim/         # parquet cache of parsed protohalo tables (generated)
+│   └── .stamps/         # Makefile incrementality stamps (generated)
+├── models/              # trained model bundles: model + feature contract + threshold
+├── mlruns/              # MLflow tracking store (sqlite)
 ├── config.yaml          # all configurable parameters
 ├── pyproject.toml       # package metadata and tool configuration
 ├── LICENSE              # MIT 2026
