@@ -1,6 +1,6 @@
 -- feature_distributions.sql
--- Null fractions and basic distribution statistics for all 15 gold features,
--- split by cosmology and spurious label.
+-- Null fractions and basic distribution statistics for the 12 model features
+-- (plus x/y/z_norm context columns), split by cosmology and spurious label.
 -- Run against the DuckDB file built by `make gold`.
 --
 -- Usage (DuckDB CLI):
@@ -12,9 +12,6 @@
 SELECT
     'log10_m200'                           AS feature, COUNT(*) AS n_total, SUM(CASE WHEN log10_m200                           IS NULL THEN 1 ELSE 0 END) AS n_null FROM gold.features
 UNION ALL SELECT 'log10_npart',                            COUNT(*), SUM(CASE WHEN log10_npart                            IS NULL THEN 1 ELSE 0 END) FROM gold.features
-UNION ALL SELECT 'x_norm',                                 COUNT(*), SUM(CASE WHEN x_norm                                 IS NULL THEN 1 ELSE 0 END) FROM gold.features
-UNION ALL SELECT 'y_norm',                                 COUNT(*), SUM(CASE WHEN y_norm                                 IS NULL THEN 1 ELSE 0 END) FROM gold.features
-UNION ALL SELECT 'z_norm',                                 COUNT(*), SUM(CASE WHEN z_norm                                 IS NULL THEN 1 ELSE 0 END) FROM gold.features
 UNION ALL SELECT 'v_disp_sigv',                            COUNT(*), SUM(CASE WHEN v_disp_sigv                            IS NULL THEN 1 ELSE 0 END) FROM gold.features
 UNION ALL SELECT 'concentration_cNFW',                     COUNT(*), SUM(CASE WHEN concentration_cNFW                     IS NULL THEN 1 ELSE 0 END) FROM gold.features
 UNION ALL SELECT 'spin_bullock',                           COUNT(*), SUM(CASE WHEN spin_bullock                           IS NULL THEN 1 ELSE 0 END) FROM gold.features
@@ -25,6 +22,10 @@ UNION ALL SELECT 'log10_m_hmm',                            COUNT(*), SUM(CASE WH
 UNION ALL SELECT 'a_hmm',                                  COUNT(*), SUM(CASE WHEN a_hmm                                  IS NULL THEN 1 ELSE 0 END) FROM gold.features
 UNION ALL SELECT 'dist_nearest_neighbour_mpc_h',           COUNT(*), SUM(CASE WHEN dist_nearest_neighbour_mpc_h           IS NULL THEN 1 ELSE 0 END) FROM gold.features
 UNION ALL SELECT 'count_neighbours_within_radius_mpc_h',   COUNT(*), SUM(CASE WHEN count_neighbours_within_radius_mpc_h   IS NULL THEN 1 ELSE 0 END) FROM gold.features
+-- Context columns (EDA only, not model inputs)
+UNION ALL SELECT 'x_norm',                                 COUNT(*), SUM(CASE WHEN x_norm                                 IS NULL THEN 1 ELSE 0 END) FROM gold.features
+UNION ALL SELECT 'y_norm',                                 COUNT(*), SUM(CASE WHEN y_norm                                 IS NULL THEN 1 ELSE 0 END) FROM gold.features
+UNION ALL SELECT 'z_norm',                                 COUNT(*), SUM(CASE WHEN z_norm                                 IS NULL THEN 1 ELSE 0 END) FROM gold.features
 ORDER BY n_null DESC;
 
 -- ---------------------------------------------------------------------------

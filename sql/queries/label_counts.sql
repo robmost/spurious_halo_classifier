@@ -16,6 +16,10 @@ SELECT
     ROUND(
         100.0 * SUM(CASE WHEN l.is_spurious_cdm_match = true THEN 1 ELSE 0 END) / COUNT(*), 1
     )                                                                 AS pct_spurious_cdm_match,
+    -- Bijective diagnostic: match must be mutual best in both directions
+    SUM(
+        CASE WHEN l.is_spurious_cdm_match_bijective = true THEN 1 ELSE 0 END
+    )                                                                 AS bijective_spurious,
     -- Empirical label (Mostoghiu Paun et al. 2025, eq. 4)
     SUM(CASE WHEN l.is_spurious_empirical = true  THEN 1 ELSE 0 END) AS empirical_spurious,
     SUM(CASE WHEN l.is_spurious_empirical = false THEN 1 ELSE 0 END) AS empirical_genuine,
