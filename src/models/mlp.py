@@ -181,17 +181,20 @@ class MLPPredictor:
         self.scaler_std: np.ndarray = scaler_std
         self.use_mask: bool = use_mask
         self.threshold: float = threshold
+        self._nullable_idx: list[int] = [feature_cols.index(f) for f in NULLABLE_FEATURES]
         _ = self.model.eval()
 
     def predict_proba(self, X: np.ndarray) -> np.ndarray:
         """Spurious-class probability for raw feature rows."""
-        nullable_idx = [self.feature_cols.index(f) for f in NULLABLE_FEATURES]
         X_prep = standardise_and_fill(
-            X, self.scaler_mean, self.scaler_std, self.use_mask, nullable_idx
+            X, self.scaler_mean, self.scaler_std, self.use_mask, self._nullable_idx
         )
+        # Follow the network onto whichever device it was loaded on (MPS/CUDA/
+        # CPU), and always hand back CPU numpy: .numpy() fails on accelerators.
+        device = next(self.model.parameters()).device
         with torch.no_grad():
-            logits = self.model(torch.from_numpy(X_prep))
-        return torch.sigmoid(logits).numpy().ravel()
+            logits = self.model(torch.from_numpy(X_prep).to(device))
+        return torch.sigmoid(logits).cpu().numpy().ravel()
 
     def predict(self, X: np.ndarray) -> np.ndarray:
         return (self.predict_proba(X) >= self.threshold).astype(int)

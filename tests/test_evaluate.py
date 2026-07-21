@@ -218,3 +218,53 @@ class TestBundleRoundTrips:
         proba = predictor.predict_proba(X)
         assert proba.shape == (8,)
         assert np.all((proba >= 0) & (proba <= 1))
+
+    def test_mlp_bundle_predicts_on_accelerator(self, tmp_path: Path) -> None:
+        """
+        A bundle loaded onto an accelerator must still accept numpy input and
+        return CPU numpy. Exercises MPS/CUDA where available; on CPU-only
+        machines (including CI) this degrades to a second CPU round trip.
+        """
+        import torch
+
+        from src.gold.features import FEATURE_COLS
+        from src.models.mlp import build_model, get_mlp
+
+        if torch.backends.mps.is_available():
+            device = torch.device("mps")
+        elif torch.cuda.is_available():
+            device = torch.device("cuda")
+        else:
+            device = torch.device("cpu")
+
+        n_features = len(FEATURE_COLS)
+        spec = get_mlp("mlp_impute")
+        model = build_model(spec, n_features)
+
+        path = tmp_path / "toy_device.pt"
+        torch.save(
+            {
+                "state_dict": model.state_dict(),
+                "feature_cols": FEATURE_COLS,
+                "hidden_dims": spec.hidden_dims,
+                "dropout": spec.dropout,
+                "use_mask": spec.use_mask,
+                "scaler_mean": torch.zeros(n_features),
+                "scaler_std": torch.ones(n_features),
+                "threshold": 0.5,
+                "model": spec.name,
+                "split_name": "within_sim",
+            },
+            path,
+        )
+
+        predictor = load_mlp_model(path, device=device)
+        assert next(predictor.model.parameters()).device.type == device.type
+        # Scaler stats must be CPU numpy regardless of the network's device.
+        assert isinstance(predictor.scaler_mean, np.ndarray)
+
+        rng = np.random.default_rng(5)
+        proba = predictor.predict_proba(rng.random((4, n_features)))
+        assert isinstance(proba, np.ndarray)
+        assert proba.shape == (4,)
+        assert np.all((proba >= 0) & (proba <= 1))

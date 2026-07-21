@@ -424,7 +424,12 @@ def load_mlp_model(
     if device is None:
         device = torch.device("cpu")
 
-    bundle = torch.load(path, map_location=device, weights_only=True)
+    # Always unpickle onto CPU, then move only the network to the requested
+    # device: the scaler statistics stay CPU-side (they are consumed as numpy
+    # by the preprocessing), so nothing calls .numpy() on an accelerator tensor.
+    # weights_only=True stays on — the bundle holds tensors plus primitives
+    # (str/list/float/bool), all of which the safe unpickler supports.
+    bundle = torch.load(path, map_location="cpu", weights_only=True)
     if "feature_cols" not in bundle:
         raise TypeError(
             f"'{path}' is a legacy state dict without a preprocessing contract; "
@@ -443,8 +448,8 @@ def load_mlp_model(
     predictor = MLPPredictor(
         model=model,
         feature_cols=bundle["feature_cols"],
-        scaler_mean=bundle["scaler_mean"].numpy(),
-        scaler_std=bundle["scaler_std"].numpy(),
+        scaler_mean=bundle["scaler_mean"].detach().cpu().numpy(),
+        scaler_std=bundle["scaler_std"].detach().cpu().numpy(),
         use_mask=bundle["use_mask"],
         threshold=bundle["threshold"],
     )
