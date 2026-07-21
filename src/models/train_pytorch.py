@@ -8,22 +8,30 @@ Invoked by `make train` or directly:
 
 For each (model, split) combination:
   1. Load features and labels from gold tables.
-  2. Preprocess to tensors: mean imputation (mlp_impute) or zero-fill plus
-     binary missingness indicators (mlp_mask).
-  3. Train with BCEWithLogitsLoss, pos_weight for class imbalance, Adam
-     optimiser, ReduceLROnPlateau scheduler, and early stopping on val loss.
-  4. Evaluate best checkpoint on the test set.
+  2. Standardise with training-set statistics and impute missing protohalo
+     features at the training mean (zero after standardisation); mlp_mask
+     additionally appends binary missingness indicators.
+  3. Phase 1: train on the train split with BCEWithLogitsLoss, pos_weight for
+     class imbalance, Adam, ReduceLROnPlateau, and early stopping on val
+     loss. The best state (kept in memory) tunes the decision threshold on
+     val (max F1).
+  4. Phase 2: refit from scratch on train+val for the best epoch count
+     (mirroring the sklearn refit), then evaluate on test: whole-sample
+     metrics, the >=100-particle regime, and mass-binned AUC.
   5. Log parameters, metrics, and the model to MLflow.
-  6. Save the model state dict to models/.
+  6. Save a bundle (state dict + scaler stats + feature contract +
+     threshold) to models/, consumed by evaluate.load_mlp_model.
+
+The full training set is ~1 MB, so all tensors live on the device and
+batches are drawn by index — no DataLoader, no per-batch host-to-device
+copies.
 
 Device priority: MPS (Apple Silicon) -> CUDA -> CPU.
 """
 
 from __future__ import annotations
 
-import argparse
 import logging
-from pathlib import Path
 from typing import TypedDict, cast
 
 import mlflow
@@ -31,26 +39,32 @@ import numpy as np
 import torch
 import torch.nn as nn
 from mlflow.pytorch import log_model as mlflow_pytorch_log_model
-from torch.utils.data import DataLoader, TensorDataset
 
 from src.config import AppConfig, configure_logging, load_config
 from src.db import get_connection
-from src.gold.features import FEATURE_COLS, NULLABLE_FEATURES
+from src.gold.features import FEATURE_COLS
+from src.models.common import (
+    ALL_SPLITS,
+    MODELS_DIR,
+    build_arg_parser,
+    log_final_metrics,
+    resolve_selection,
+    setup_mlflow,
+)
 from src.models.data import SplitArrays, load_split_data
-from src.models.evaluate import compute_metrics
+from src.models.evaluate import compute_test_metrics, tune_threshold_max_f1
 from src.models.mlp import (
     ALL_MLP_NAMES,
     MLP,
     MLP_REGISTRY,
     MLPSpec,
     build_model,
+    compute_scaler_stats,
+    standardise_and_fill,
 )
 
 configure_logging(force=True)  # mlflow.pytorch configures the root logger on import
 log = logging.getLogger(__name__)
-
-_MODELS_DIR = Path("models")
-_ALL_SPLITS = ["within_sim", "cross_softening", "cross_z_ini"]
 
 # Training hyperparameters.
 _LEARNING_RATE: float = 1e-3
@@ -60,10 +74,18 @@ _PATIENCE: int = 30  # early stopping patience in epochs
 _LR_PATIENCE: int = 15  # ReduceLROnPlateau patience in epochs
 _LR_FACTOR: float = 0.5  # LR reduction factor on plateau
 
+_MASS_IDX = FEATURE_COLS.index("log10_m200")
+_NPART_IDX = FEATURE_COLS.index("log10_npart")
+
 
 class TorchSplitData(TypedDict):
     """
     Preprocessed tensors ready for model training.
+
+    Phase-1 tensors (X_train/X_val) are standardised with train-only
+    statistics; phase-2 tensors (X_trainval/X_test) with train+val
+    statistics, mirroring the sklearn pipelines whose imputer/scaler are
+    refit on train+val. The bundle stores the train+val statistics.
     """
 
     X_train: torch.Tensor
@@ -74,7 +96,8 @@ class TorchSplitData(TypedDict):
     y_trainval: torch.Tensor
     X_test: torch.Tensor
     y_test: torch.Tensor
-    col_means: np.ndarray  # training-set column means used for imputation
+    scaler_mean: np.ndarray  # train+val column means
+    scaler_std: np.ndarray  # train+val column standard deviations
 
 
 # ---------------------------------------------------------------------------
@@ -99,9 +122,7 @@ def train_pytorch(
     split_names:
         List of split names to train on (e.g. ['within_sim', 'cross_z_ini']).
     """
-    _MODELS_DIR.mkdir(exist_ok=True)
-    mlflow.set_tracking_uri(cfg.mlflow.tracking_uri)
-    _ = mlflow.set_experiment(cfg.mlflow.experiment)
+    setup_mlflow(cfg)
 
     device = _get_device()
     log.info("Device: %s", device)
@@ -119,52 +140,42 @@ def train_pytorch(
             )
             for model_name in model_names:
                 spec = MLP_REGISTRY[model_name]()
-                torch_data = _preprocess(numpy_data, spec)
-                _train_single_model(spec, torch_data, split_name, device)
+                torch_data = _preprocess(numpy_data, spec, device)
+                _train_single_model(spec, torch_data, numpy_data, split_name, device)
     finally:
         conn.close()
 
 
 # ---------------------------------------------------------------------------
-# Data loading and preprocessing (private)
+# Preprocessing (private)
 # ---------------------------------------------------------------------------
 
 
-def _preprocess(data: SplitArrays, spec: MLPSpec) -> TorchSplitData:
-    """
-    Convert numpy arrays to float32 tensors with mean imputation (mlp_impute)
-    or zero-fill plus binary missingness indicators (mlp_mask).
-    """
-    # Compute column means from training set only (NaN-aware).
-    col_means = np.nanmean(data["X_train"], axis=0).astype(np.float32)
+def _preprocess(data: SplitArrays, spec: MLPSpec, device: torch.device) -> TorchSplitData:
+    """Standardise, impute, optionally mask; move everything to device once."""
+    train_mean, train_std = compute_scaler_stats(data["X_train"])
+    tv_mean, tv_std = compute_scaler_stats(data["X_trainval"])
 
-    # Indices of nullable protohalo features in FEATURE_COLS.
-    nullable_idx = [FEATURE_COLS.index(f) for f in NULLABLE_FEATURES]
-
-    def _apply(X: np.ndarray) -> np.ndarray:
-        if spec.use_mask:
-            # Build binary indicator columns before filling nulls.
-            isnan = np.isnan(X)
-            indicators = isnan[:, nullable_idx].astype(np.float32)
-            X_filled = np.where(isnan, 0.0, X).astype(np.float32)
-            return np.hstack([X_filled, indicators])
-        # Mean imputation: replace NaN with training-set column mean.
-        return np.where(np.isnan(X), col_means, X).astype(np.float32)
+    def _x(X: np.ndarray, mean: np.ndarray, std: np.ndarray) -> torch.Tensor:
+        return torch.from_numpy(
+            standardise_and_fill(X, mean, std, spec.use_mask)
+        ).to(device)
 
     def _label(arr: np.ndarray) -> torch.Tensor:
         # BCEWithLogitsLoss requires float; y arrives as int8 from load_split_data.
-        return torch.from_numpy(arr.astype(np.float32)).unsqueeze(1)
+        return torch.from_numpy(arr.astype(np.float32)).unsqueeze(1).to(device)
 
     return {
-        "X_train": torch.from_numpy(_apply(data["X_train"])),
+        "X_train": _x(data["X_train"], train_mean, train_std),
         "y_train": _label(data["y_train"]),
-        "X_val": torch.from_numpy(_apply(data["X_val"])),
+        "X_val": _x(data["X_val"], train_mean, train_std),
         "y_val": _label(data["y_val"]),
-        "X_trainval": torch.from_numpy(_apply(data["X_trainval"])),
+        "X_trainval": _x(data["X_trainval"], tv_mean, tv_std),
         "y_trainval": _label(data["y_trainval"]),
-        "X_test": torch.from_numpy(_apply(data["X_test"])),
+        "X_test": _x(data["X_test"], tv_mean, tv_std),
         "y_test": _label(data["y_test"]),
-        "col_means": col_means,
+        "scaler_mean": tv_mean,
+        "scaler_std": tv_std,
     }
 
 
@@ -190,27 +201,24 @@ def _compute_pos_weight(y_train: torch.Tensor) -> torch.Tensor:
 
 def _train_epoch(
     model: MLP,
-    loader: DataLoader,  # pyright: ignore[reportMissingTypeArgument, reportUnknownParameterType]
+    X: torch.Tensor,
+    y: torch.Tensor,
     criterion: nn.BCEWithLogitsLoss,
     optimiser: torch.optim.Adam,
-    device: torch.device,
 ) -> float:
-    """Run one training epoch; return mean batch loss."""
+    """One epoch over device-resident tensors in shuffled batches; mean loss."""
     _ = model.train()
+    n = len(X)
+    perm = torch.randperm(n, device=X.device)
     total_loss = 0.0
-    total_samples = 0
-    for X_batch, y_batch in loader:
-        X_batch = X_batch.to(device)
-        y_batch = y_batch.to(device)
+    for start in range(0, n, _BATCH_SIZE):
+        idx = perm[start : start + _BATCH_SIZE]
         optimiser.zero_grad()
-        logits = model(X_batch)
-        loss = criterion(logits, y_batch)
+        loss = criterion(model(X[idx]), y[idx])
         loss.backward()
         _ = optimiser.step()
-        n = len(X_batch)
-        total_loss += float(loss.item()) * n
-        total_samples += n
-    return total_loss / total_samples
+        total_loss += float(loss.item()) * len(idx)
+    return total_loss / n
 
 
 def _evaluate(
@@ -218,46 +226,30 @@ def _evaluate(
     X: torch.Tensor,
     y: torch.Tensor,
     criterion: nn.BCEWithLogitsLoss,
-    device: torch.device,
-) -> tuple[float, np.ndarray, np.ndarray]:
-    """Return (loss, y_true, y_pred_proba) without computing gradients."""
+) -> tuple[float, np.ndarray]:
+    """Return (loss, y_pred_proba) without computing gradients."""
     _ = model.eval()
     with torch.no_grad():
-        logits = model(X.to(device))
-        loss = float(criterion(logits, y.to(device)).item())
+        logits = model(X)
+        loss = float(criterion(logits, y).item())
         proba = torch.sigmoid(logits).cpu().numpy().ravel()
-    return loss, y.numpy().ravel(), proba
+    return loss, proba
 
 
 def _train_single_model(
     spec: MLPSpec,
     data: TorchSplitData,
+    numpy_data: SplitArrays,
     split_name: str,
     device: torch.device,
 ) -> None:
-    """
-    Train one MLP variant, apply early stopping, evaluate on test, log to MLflow.
-
-    Training uses train+val for the final refit after early stopping determines
-    the optimal number of epochs. This mirrors the sklearn approach of refitting
-    on train+val after GridSearchCV selects hyperparameters.
-
-    Parameters
-    ----------
-    spec:
-        MLPSpec from the registry.
-    data:
-        Preprocessed tensors from _preprocess.
-    split_name:
-        Used for run naming and artefact paths.
-    device:
-        Active compute device.
-    """
+    """Train one MLP variant, tune the threshold, refit, evaluate, and log."""
     run_name = f"{spec.name}_{split_name}"
     log.info("Training %s ...", run_name)
+    n_features = len(FEATURE_COLS)
 
     # Phase 1: train on train split with early stopping to find best epoch.
-    model = build_model(spec).to(device)
+    model = build_model(spec, n_features).to(device)
     pos_weight = _compute_pos_weight(data["y_train"]).to(device)
     criterion = nn.BCEWithLogitsLoss(pos_weight=pos_weight)
     optimiser = torch.optim.Adam(model.parameters(), lr=_LEARNING_RATE)
@@ -265,22 +257,21 @@ def _train_single_model(
         optimiser, factor=_LR_FACTOR, patience=_LR_PATIENCE
     )
 
-    dataset = TensorDataset(data["X_train"], data["y_train"])
-    loader = DataLoader(dataset, batch_size=_BATCH_SIZE, shuffle=True)
-
     best_val_loss = float("inf")
     best_epoch = 0
+    best_state: dict[str, torch.Tensor] = {}
     patience_counter = 0
 
     for epoch in range(1, _MAX_EPOCHS + 1):
-        train_loss = _train_epoch(model, loader, criterion, optimiser, device)
-        val_loss, _, _ = _evaluate(model, data["X_val"], data["y_val"], criterion, device)
+        train_loss = _train_epoch(model, data["X_train"], data["y_train"], criterion, optimiser)
+        val_loss, _ = _evaluate(model, data["X_val"], data["y_val"], criterion)
         scheduler.step(val_loss)
 
         if val_loss < best_val_loss:
             best_val_loss = val_loss
             best_epoch = epoch
             patience_counter = 0
+            best_state = {k: v.detach().clone() for k, v in model.state_dict().items()}
         else:
             patience_counter += 1
 
@@ -299,28 +290,37 @@ def _train_single_model(
 
     log.info("  Best val loss: %.4f at epoch %d", best_val_loss, best_epoch)
 
+    # Tune the decision threshold on val predictions of the best phase-1 state.
+    _ = model.load_state_dict(best_state)
+    _, val_proba = _evaluate(model, data["X_val"], data["y_val"], criterion)
+    threshold = tune_threshold_max_f1(numpy_data["y_val"], val_proba)
+    log.info("  Val-tuned threshold: %.3f", threshold)
+
     # Phase 2: refit on train+val for best_epoch epochs, then evaluate on test.
-    model_final = build_model(spec).to(device)
+    model_final = build_model(spec, n_features).to(device)
     pos_weight_tv = _compute_pos_weight(data["y_trainval"]).to(device)
     criterion_tv = nn.BCEWithLogitsLoss(pos_weight=pos_weight_tv)
     optimiser_tv = torch.optim.Adam(model_final.parameters(), lr=_LEARNING_RATE)
 
-    dataset_tv = TensorDataset(data["X_trainval"], data["y_trainval"])
-    loader_tv = DataLoader(dataset_tv, batch_size=_BATCH_SIZE, shuffle=True)
+    for _epoch in range(best_epoch):
+        _ = _train_epoch(
+            model_final, data["X_trainval"], data["y_trainval"], criterion_tv, optimiser_tv
+        )
 
-    for _ in range(best_epoch):
-        _ = _train_epoch(model_final, loader_tv, criterion_tv, optimiser_tv, device)
-
-    _, y_true, y_pred_proba = _evaluate(
-        model_final, data["X_test"], data["y_test"], criterion_tv, device
+    _, y_pred_proba = _evaluate(model_final, data["X_test"], data["y_test"], criterion_tv)
+    metrics = compute_test_metrics(
+        numpy_data["y_test"],
+        y_pred_proba,
+        log10_m200=numpy_data["X_test"][:, _MASS_IDX],
+        log10_npart=numpy_data["X_test"][:, _NPART_IDX],
+        threshold=threshold,
     )
-    metrics = compute_metrics(y_true, y_pred_proba)
 
     params: dict[str, object] = {
         "split_name": split_name,
         "model": spec.name,
         "use_mask": spec.use_mask,
-        "input_dim": spec.input_dim,
+        "input_dim": spec.input_dim(n_features),
         "hidden_dims": str(spec.hidden_dims),
         "dropout": spec.dropout,
         "best_epoch": best_epoch,
@@ -330,17 +330,42 @@ def _train_single_model(
     with mlflow.start_run(run_name=run_name):
         _ = mlflow.log_params(params)
         _ = mlflow.log_metrics(metrics)
-        _ = mlflow_pytorch_log_model(model_final, name="model")
+        # Explicit requirements: mlflow's automatic inference can hit pip
+        # resolution conflicts and is not needed for a local tracking store.
+        _ = mlflow_pytorch_log_model(
+            model_final,
+            name="model",
+            pip_requirements=[f"torch=={torch.__version__}"],
+        )
 
-    artefact_path = _MODELS_DIR / f"{run_name}.pt"
-    torch.save(model_final.state_dict(), artefact_path)
+    _save_bundle(run_name, model_final, spec, data, threshold, split_name)
+    log_final_metrics(run_name, metrics)
 
-    log.info(
-        "  [%s] avg_precision=%.4f  roc_auc=%.4f  f1=%.4f",
-        run_name,
-        metrics["test_average_precision"],
-        metrics["test_roc_auc"],
-        metrics["test_f1"],
+
+def _save_bundle(
+    run_name: str,
+    model_final: MLP,
+    spec: MLPSpec,
+    data: TorchSplitData,
+    threshold: float,
+    split_name: str,
+) -> None:
+    """Persist weights together with the preprocessing contract."""
+    artefact_path = MODELS_DIR / f"{run_name}.pt"
+    torch.save(
+        {
+            "state_dict": {k: v.cpu() for k, v in model_final.state_dict().items()},
+            "feature_cols": FEATURE_COLS,
+            "hidden_dims": spec.hidden_dims,
+            "dropout": spec.dropout,
+            "use_mask": spec.use_mask,
+            "scaler_mean": torch.from_numpy(data["scaler_mean"]),
+            "scaler_std": torch.from_numpy(data["scaler_std"]),
+            "threshold": threshold,
+            "model": spec.name,
+            "split_name": split_name,
+        },
+        artefact_path,
     )
     log.info("  Saved to %s", artefact_path)
 
@@ -351,27 +376,17 @@ def _train_single_model(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(
-        description="Train PyTorch MLP models for the spurious halo classifier."
-    )
-    _ = parser.add_argument(
-        "--model",
-        choices=[*ALL_MLP_NAMES, "all"],
-        default="all",
-        help="Model variant to train. 'all' trains both mlp_impute and mlp_mask.",
-    )
-    _ = parser.add_argument(
-        "--split",
-        choices=[*_ALL_SPLITS, "all"],
-        default="all",
-        help="Split to train on. 'all' trains on all three splits.",
+    parser = build_arg_parser(
+        "Train PyTorch MLP models for the spurious halo classifier.",
+        ALL_MLP_NAMES,
     )
     args = parser.parse_args()
 
-    model_arg = cast(str, args.model)
-    split_arg = cast(str, args.split)
-    model_names = ALL_MLP_NAMES if model_arg == "all" else [model_arg]
-    split_names = _ALL_SPLITS if split_arg == "all" else [split_arg]
+    if cast(str, args.feature_set) != "full":
+        raise SystemExit("Feature-set ablations are implemented for the sklearn models only.")
+
+    model_names = resolve_selection(cast(str, args.model), ALL_MLP_NAMES)
+    split_names = resolve_selection(cast(str, args.split), ALL_SPLITS)
 
     cfg = load_config()
     log.info("Database: %s", cfg.database_path)

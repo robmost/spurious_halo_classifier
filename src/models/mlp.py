@@ -1,20 +1,23 @@
 """
 mlp.py: PyTorch MLP model definitions for the spurious halo classifier.
 
-Two variants are defined and registered:
+Both variants standardise inputs with training-set statistics and impute
+missing protohalo features at the training mean (zero after standardisation):
 
-  - mlp_impute:     MLP trained on mean-imputed features. Input dimension matches
-                    FEATURE_COLS exactly. Directly comparable to the
-                    sklearn models since preprocessing is identical.
+  - mlp_impute:     Standardised, mean-imputed features. Input dimension matches
+                    FEATURE_COLS exactly.
 
-  - mlp_mask:       MLP trained on mean-imputed features plus three binary indicator
-                    columns flagging missing protohalo data (sphericity_s, log10_m_hmm,
-                    a_hmm). Input dimension is 18. Tests whether explicit missingness
-                    signals improve genuine-class performance over blind imputation.
+  - mlp_mask:       As mlp_impute, plus one binary indicator column per nullable
+                    protohalo feature (sphericity_s, log10_m_hmm, a_hmm) flagging
+                    where the value was imputed. Tests whether explicit
+                    missingness signals improve genuine-class performance.
 
 Architecture per hidden layer: Linear -> BatchNorm -> ReLU -> Dropout.
 BatchNorm precedes ReLU (pre-activation normalisation) for training stability.
 Output layer: single logit (no sigmoid) for use with BCEWithLogitsLoss.
+
+MLPPredictor packages a trained network with its preprocessing statistics so
+inference callers (notebooks, evaluate.load_mlp_model) never re-derive them.
 """
 
 from __future__ import annotations
@@ -24,18 +27,16 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import override
 
+import numpy as np
 import torch
 import torch.nn as nn
 
 # NULLABLE_FEATURES is re-exported here for existing importers; its canonical
 # home is gold/features.py alongside the rest of the feature contract.
 from src.gold.features import FEATURE_COLS, NULLABLE_FEATURES
+from src.models.common import MODEL_RANDOM_STATE
 
 log = logging.getLogger(__name__)
-
-# Random seed for weight initialisation. Separate from the data split seed
-# in config.yaml, which controls which halos end up in train/val/test.
-_RANDOM_STATE: int = 55667788
 
 # Default hidden layer sizes. Applied to both variants.
 _HIDDEN_DIMS: list[int] = [64, 32, 16]
@@ -56,10 +57,53 @@ class MLPSpec:
     """
 
     name: str
-    input_dim: int
     hidden_dims: list[int]
     dropout: float
     use_mask: bool  # if True, binary missingness indicators are appended to input
+
+    def input_dim(self, n_features: int) -> int:
+        """Network input width for a given number of raw feature columns."""
+        return n_features + (len(NULLABLE_FEATURES) if self.use_mask else 0)
+
+
+# ---------------------------------------------------------------------------
+# Preprocessing
+# ---------------------------------------------------------------------------
+
+
+def standardise_and_fill(
+    X: np.ndarray,
+    mean: np.ndarray,
+    std: np.ndarray,
+    use_mask: bool,
+    nullable_idx: list[int] | None = None,
+) -> np.ndarray:
+    """
+    Standardise with the given (training-set) statistics, impute missing
+    values at the training mean (zero after standardisation), and optionally
+    append binary missingness indicators for the nullable protohalo features.
+
+    The same function is used at train and inference time so the two can
+    never drift.
+    """
+    if nullable_idx is None:
+        nullable_idx = [FEATURE_COLS.index(f) for f in NULLABLE_FEATURES]
+
+    isnan = np.isnan(X)
+    X_std = ((X - mean) / std).astype(np.float32)
+    X_std = np.where(isnan, 0.0, X_std)
+    if use_mask:
+        indicators = isnan[:, nullable_idx].astype(np.float32)
+        return np.hstack([X_std, indicators])
+    return X_std
+
+
+def compute_scaler_stats(X_train: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """NaN-aware column mean and standard deviation from the training set."""
+    mean = np.nanmean(X_train, axis=0).astype(np.float32)
+    std = np.nanstd(X_train, axis=0).astype(np.float32)
+    std[std == 0.0] = 1.0
+    return mean, std
 
 
 # ---------------------------------------------------------------------------
@@ -77,15 +121,6 @@ class MLP(nn.Module):
     The output layer is a single linear unit with no activation.
     Use BCEWithLogitsLoss during training, which applies sigmoid internally
     for numerical stability.
-
-    Parameters
-    ----------
-    input_dim:
-        Number of input features.
-    hidden_dims:
-        Sequence of hidden layer widths (e.g. [64, 32, 16]).
-    dropout:
-        Dropout probability applied after each hidden layer.
     """
 
     def __init__(
@@ -119,15 +154,58 @@ class MLP(nn.Module):
 
 
 # ---------------------------------------------------------------------------
-# Model factory functions
+# Inference wrapper
+# ---------------------------------------------------------------------------
+
+
+class MLPPredictor:
+    """
+    A trained MLP bundled with its preprocessing contract.
+
+    predict_proba accepts raw (unscaled, NaN-bearing) feature arrays in
+    feature_cols order and applies the exact training-time preprocessing.
+    """
+
+    def __init__(
+        self,
+        model: MLP,
+        feature_cols: list[str],
+        scaler_mean: np.ndarray,
+        scaler_std: np.ndarray,
+        use_mask: bool,
+        threshold: float = 0.5,
+    ) -> None:
+        self.model: MLP = model
+        self.feature_cols: list[str] = feature_cols
+        self.scaler_mean: np.ndarray = scaler_mean
+        self.scaler_std: np.ndarray = scaler_std
+        self.use_mask: bool = use_mask
+        self.threshold: float = threshold
+        _ = self.model.eval()
+
+    def predict_proba(self, X: np.ndarray) -> np.ndarray:
+        """Spurious-class probability for raw feature rows."""
+        nullable_idx = [self.feature_cols.index(f) for f in NULLABLE_FEATURES]
+        X_prep = standardise_and_fill(
+            X, self.scaler_mean, self.scaler_std, self.use_mask, nullable_idx
+        )
+        with torch.no_grad():
+            logits = self.model(torch.from_numpy(X_prep))
+        return torch.sigmoid(logits).numpy().ravel()
+
+    def predict(self, X: np.ndarray) -> np.ndarray:
+        return (self.predict_proba(X) >= self.threshold).astype(int)
+
+
+# ---------------------------------------------------------------------------
+# Registry
 # ---------------------------------------------------------------------------
 
 
 def mlp_impute() -> MLPSpec:
-    """Return MLPSpec for the mean-imputation variant (use_mask=False)."""
+    """Return MLPSpec for the plain mean-imputation variant (use_mask=False)."""
     return MLPSpec(
         name="mlp_impute",
-        input_dim=len(FEATURE_COLS),
         hidden_dims=_HIDDEN_DIMS,
         dropout=_DROPOUT,
         use_mask=False,
@@ -138,16 +216,11 @@ def mlp_mask() -> MLPSpec:
     """Return MLPSpec for the missingness-indicator variant (use_mask=True)."""
     return MLPSpec(
         name="mlp_mask",
-        input_dim=len(FEATURE_COLS) + len(NULLABLE_FEATURES),
         hidden_dims=_HIDDEN_DIMS,
         dropout=_DROPOUT,
         use_mask=True,
     )
 
-
-# ---------------------------------------------------------------------------
-# Registry
-# ---------------------------------------------------------------------------
 
 # Maps CLI model names to factory functions.
 MLP_REGISTRY: dict[str, Callable[[], MLPSpec]] = {
@@ -160,51 +233,25 @@ ALL_MLP_NAMES: list[str] = list(MLP_REGISTRY)
 
 
 def get_mlp(name: str) -> MLPSpec:
-    """
-    Instantiate an MLPSpec by name.
-
-    Parameters
-    ----------
-    name:
-        One of 'mlp_impute', 'mlp_mask'.
-
-    Returns
-    -------
-    MLPSpec
-
-    Raises
-    ------
-    ValueError
-        If name is not in the registry.
-    """
+    """Instantiate an MLPSpec by name; raises ValueError for unknown names."""
     if name not in MLP_REGISTRY:
         raise ValueError(f"Unknown MLP variant '{name}'. Valid options: {list(MLP_REGISTRY)}")
     return MLP_REGISTRY[name]()
 
 
-def build_model(spec: MLPSpec, seed: int = _RANDOM_STATE) -> MLP:
+def build_model(
+    spec: MLPSpec, n_features: int, seed: int = MODEL_RANDOM_STATE
+) -> MLP:
     """
     Instantiate and initialise an MLP from an MLPSpec.
 
     Weights are initialised with Kaiming uniform initialisation (He init),
     appropriate for ReLU activations. The seed is set before initialisation
     for reproducibility.
-
-    Parameters
-    ----------
-    spec:
-        MLPSpec produced by a factory function.
-    seed:
-        Random seed for weight initialisation.
-
-    Returns
-    -------
-    MLP
-        Initialised MLP ready for training.
     """
     _ = torch.manual_seed(seed)
     model = MLP(
-        input_dim=spec.input_dim,
+        input_dim=spec.input_dim(n_features),
         hidden_dims=spec.hidden_dims,
         dropout=spec.dropout,
     )
@@ -217,7 +264,7 @@ def build_model(spec: MLPSpec, seed: int = _RANDOM_STATE) -> MLP:
     log.info(
         "Built MLP '%s': input_dim=%d, hidden_dims=%s, dropout=%.2f",
         spec.name,
-        spec.input_dim,
+        spec.input_dim(n_features),
         spec.hidden_dims,
         spec.dropout,
     )

@@ -1,9 +1,10 @@
 """
-data.py: shared data loading for model training scripts.
+data.py: shared data loading for model training scripts and notebooks.
 
-Both train_sklearn.py and train_pytorch.py call load_split_data to get the
-same numpy arrays. Each script applies its own dtype conversion and any
-additional fields (e.g. test_fold for PredefinedSplit in sklearn) on top.
+load_split_frame returns the joined features+label+role frame for one split;
+load_split_data reshapes it into the numpy arrays both trainers consume.
+Notebooks use load_split_frame directly (optionally with is_host) instead of
+re-writing the three-table join.
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from src.gold.features import FEATURE_COLS
 
 
 class SplitArrays(TypedDict):
-    """Raw numpy arrays for one train/val/test split."""
+    """Raw numpy arrays for one train/val/test split. X columns = FEATURE_COLS."""
 
     X_train: np.ndarray
     y_train: np.ndarray
@@ -30,24 +31,46 @@ class SplitArrays(TypedDict):
     y_test: np.ndarray
 
 
-def load_split_data(conn: duckdb.DuckDBPyConnection, split_name: str) -> SplitArrays:
-    """Load features, labels, and split assignments for one split into numpy arrays."""
+def load_split_frame(
+    conn: duckdb.DuckDBPyConnection,
+    split_name: str,
+    include_is_host: bool = False,
+) -> pl.DataFrame:
+    """
+    Load FEATURE_COLS + label + split_role for one split as a Polars frame.
+
+    include_is_host joins silver.halos for the host/subhalo flag (used by the
+    SHAP notebook's host-vs-subhalo breakdown).
+    """
     feature_cols_sql = ", ".join(f"f.{c}" for c in FEATURE_COLS)
+    host_select = ", h.is_host" if include_is_host else ""
+    host_join = (
+        "JOIN silver.halos h ON f.halo_id = h.halo_id AND f.simulation_id = h.simulation_id"
+        if include_is_host
+        else ""
+    )
 
     query = f"""
         SELECT
             {feature_cols_sql},
             l.is_spurious_cdm_match AS label,
             s.split_role
+            {host_select}
         FROM gold.features f
         JOIN gold.labels l
             ON f.halo_id = l.halo_id AND f.simulation_id = l.simulation_id
         JOIN gold.train_test_splits s
             ON f.halo_id = s.halo_id AND f.simulation_id = s.simulation_id
+        {host_join}
         WHERE s.split_name = ?
           AND l.is_spurious_cdm_match IS NOT NULL
     """
-    df: pl.DataFrame = conn.execute(query, [split_name]).pl()
+    return conn.execute(query, [split_name]).pl()
+
+
+def load_split_data(conn: duckdb.DuckDBPyConnection, split_name: str) -> SplitArrays:
+    """Load features, labels, and split assignments for one split into numpy arrays."""
+    df = load_split_frame(conn, split_name)
 
     train = df.filter(pl.col("split_role") == "train")
     val = df.filter(pl.col("split_role") == "val")
