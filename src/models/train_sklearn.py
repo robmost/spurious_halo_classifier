@@ -68,6 +68,12 @@ log = logging.getLogger(__name__)
 # Suppress sklearn parallel warning
 warnings.filterwarnings("ignore", category=UserWarning, module="sklearn.utils.parallel")
 
+# mlflow.sklearn logs a generic warning that pickle/cloudpickle can execute
+# arbitrary code on load and suggests the skops format. That risk is about
+# loading untrusted artefacts; here every model is produced and consumed
+# locally, so silence this specific logger to keep the training output clean.
+logging.getLogger("mlflow.sklearn").setLevel(logging.ERROR)
+
 _MASS_IDX = FEATURE_COLS.index("log10_m200")
 _NPART_IDX = FEATURE_COLS.index("log10_npart")
 
@@ -227,8 +233,10 @@ def _train_single_model(
 
     # Refit on full train+val with best hyperparameters. Let the forest use
     # all cores here — the grid search parallelised across candidates instead.
+    # Only RF benefits: LogisticRegression also exposes n_jobs but deprecated
+    # it in scikit-learn 1.8, so setting it there just emits a warning.
     best_pipeline = cast(Pipeline, clone(spec.pipeline)).set_params(**best_params)
-    if "classifier__n_jobs" in best_pipeline.get_params():
+    if spec.name == "rf":
         _ = best_pipeline.set_params(classifier__n_jobs=-1)
     _ = best_pipeline.fit(X_trainval, data["y_trainval"])
 

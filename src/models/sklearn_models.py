@@ -105,9 +105,10 @@ def logistic_regression() -> ModelSpec:
     """
     Logistic regression pipeline with imputation, scaling, and elastic net.
 
-    penalty='elasticnet' with the saga solver makes the l1_ratio grid
-    meaningful: l1_ratio=0.0 is pure L2, 1.0 is pure L1, values between mix
-    sparsity and shrinkage.
+    The saga solver plus an explicit l1_ratio gives elastic net: l1_ratio=0.0
+    is pure L2, 1.0 is pure L1, values between mix sparsity and shrinkage.
+    (In scikit-learn >= 1.8 l1_ratio alone selects the penalty; the old
+    penalty='elasticnet' argument is deprecated and no longer passed.)
 
     Imputation uses the column mean, which is appropriate for protohalo features
     whose missingness is not random (halos with no protohalo record are
@@ -123,7 +124,6 @@ def logistic_regression() -> ModelSpec:
                 "classifier",
                 LogisticRegression(
                     solver="saga",
-                    penalty="elasticnet",
                     l1_ratio=0.5,
                     max_iter=2000,
                     random_state=MODEL_RANDOM_STATE,
