@@ -5,7 +5,7 @@ Two independent binary labels are derived for each WDM halo:
 
  - is_spurious_empirical: Reproduces equation 4 from Mostoghiu Paun et al. (2025).
                           A halo is spurious if its protohalo sphericity falls below
-                          the empirical mean sphericity–mass relation at half-maximum mass.
+                          the empirical mean sphericity-mass relation at half-maximum mass.
                           Only applied below the mass threshold (default log10(M) = 10.0 h^-1 Msun);
                           haloes above the threshold are assumed genuine.
 
@@ -22,7 +22,7 @@ per-halo ground truth. It serves as the baseline label only.
 
 A third, diagnostic label tightens the second:
 
-- is_spurious_cdm_match_bijective: as above, but the match must also be mutual —
+- is_spurious_cdm_match_bijective: as above, but the match must also be mutual -
                          the WDM halo's best CDM counterpart must have this WDM
                          halo as its own best counterpart in the CDM->WDM
                          direction. Guards against a WDM halo "borrowing" a CDM
@@ -112,7 +112,7 @@ def build_labels(conn: duckdb.DuckDBPyConnection, cfg: AppConfig) -> None:
 
     # --- is_spurious_cdm_match ---
     # Null has_cdm_counterpart means the halo shares zero particles with any
-    # CDM halo — the strongest spurious signal. Treat as False (no counterpart).
+    # CDM halo - the strongest spurious signal. Treat as False (no counterpart).
     df = df.with_columns(
         (~pl.col("has_cdm_counterpart").fill_null(False)).alias("is_spurious_cdm_match")
     )

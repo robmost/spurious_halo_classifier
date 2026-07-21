@@ -13,8 +13,8 @@ silver, not here.
 File format
 -----------
 # header lines (prefixed with #)
-<wdm_halo_id>  <wdm_npart>  <n_progenitors>       ← primary line (no indent)
-  <n_shared>  <cdm_halo_id>  <cdm_npart>  <merit>  ← child line (2-space indent)
+<wdm_halo_id>  <wdm_npart>  <n_progenitors>       <- primary line (no indent)
+  <n_shared>  <cdm_halo_id>  <cdm_npart>  <merit>  <- child line (2-space indent)
   ...
 <next_wdm_halo_id>  ...
 """

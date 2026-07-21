@@ -68,10 +68,8 @@ log = logging.getLogger(__name__)
 # Suppress sklearn parallel warning
 warnings.filterwarnings("ignore", category=UserWarning, module="sklearn.utils.parallel")
 
-# mlflow.sklearn logs a generic warning that pickle/cloudpickle can execute
-# arbitrary code on load and suggests the skops format. That risk is about
-# loading untrusted artefacts; here every model is produced and consumed
-# locally, so silence this specific logger to keep the training output clean.
+# Silence mlflow.sklearn's pickle-safety notice: it warns about loading
+# untrusted artefacts, but every model here is produced and loaded locally.
 logging.getLogger("mlflow.sklearn").setLevel(logging.ERROR)
 
 _MASS_IDX = FEATURE_COLS.index("log10_m200")
@@ -231,10 +229,8 @@ def _train_single_model(
     )
     log.info("  Val-tuned threshold: %.3f", threshold)
 
-    # Refit on full train+val with best hyperparameters. Let the forest use
-    # all cores here — the grid search parallelised across candidates instead.
-    # Only RF benefits: LogisticRegression also exposes n_jobs but deprecated
-    # it in scikit-learn 1.8, so setting it there just emits a warning.
+    # Refit on full train+val. Only RF gets all cores here (the grid search
+    # already parallelised across candidates); LR's n_jobs is a deprecated no-op.
     best_pipeline = cast(Pipeline, clone(spec.pipeline)).set_params(**best_params)
     if spec.name == "rf":
         _ = best_pipeline.set_params(classifier__n_jobs=-1)
@@ -266,7 +262,7 @@ def _evaluate_ensemble(
     feature_idx: list[int],
     feature_cols: list[str],
 ) -> None:
-    """Average the refit base pipelines (soft voting) — no additional fits."""
+    """Average the refit base pipelines (soft voting) - no additional fits."""
     run_name = _run_name("ensemble", split_name, feature_set)
     log.info("Evaluating %s ...", run_name)
 

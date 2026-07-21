@@ -24,9 +24,9 @@ def _setup_silver_tables(conn: duckdb.DuckDBPyConnection) -> None:
            no CDM counterpart                                      -> cdm_match spurious
         3  no protohalo data                                       -> empirical null
            absent from wdm_cdm_matches                             -> cdm_match spurious
-        4  above mass threshold (m_hmm=1.5e10 ≥ 10^10)             -> empirical genuine (forced)
+        4  above mass threshold (m_hmm=1.5e10 >= 10^10)            -> empirical genuine (forced)
            absent from wdm_cdm_matches                             -> cdm_match spurious
-        5  CDM halo — must not appear in gold.labels
+        5  CDM halo - must not appear in gold.labels
         6  has CDM counterpart 20, but CDM 20's best WDM halo is 1 -> cdm_match genuine,
                                                                       bijective spurious
     """

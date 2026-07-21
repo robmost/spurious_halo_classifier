@@ -125,7 +125,7 @@ def _build_within_sim_split(
     train_fraction:
         Fraction of haloes assigned to train (e.g. 0.6).
     val_fraction:
-        Fraction of haloes assigned to val (e.g. 0.2). Remainder → test.
+        Fraction of haloes assigned to val (e.g. 0.2). Remainder -> test.
 
     Returns
     -------
@@ -194,7 +194,7 @@ def _build_cross_split(
         Name written to the split_name column (e.g. 'cross_softening').
     val_fraction:
         Fraction of train-simulation haloes assigned to val (e.g. 0.2).
-        Remainder of train simulation → train. All of test simulation → test.
+        Remainder of train simulation -> train. All of test simulation -> test.
 
     Returns
     -------

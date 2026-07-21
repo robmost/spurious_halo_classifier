@@ -174,9 +174,7 @@ def clean_halos(conn: duckdb.DuckDBPyConnection) -> None:
         (pl.col("n_particles") < 100).alias("below_100_part_limit"),
     )
 
-    # Join simulation metadata
-    # Every halo row has a simulation_id so this should not introduce nulls
-    # on the right-hand side.
+    # Join simulation metadata. Every halo has a simulation_id, so no nulls.
     halos = halos.join(sims, on="simulation_id", how="left")
 
     write_table(conn, halos, "silver.halos")

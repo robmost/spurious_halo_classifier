@@ -98,9 +98,9 @@ def parse_protohalos(sphericity_path: Path, simulation_id: str) -> pl.DataFrame:
     if cache_path.exists() and cache_path.stat().st_mtime >= sphericity_path.stat().st_mtime:
         return pl.read_parquet(cache_path)
 
-    # The store is fixed format, so column selection is not supported. Read the full DataFrame.
-    # NOTE: The partid_parttype_halfmaxmass object column triggers a
-    # PyTables PerformanceWarning about pickling, which is expected.
+    # Fixed-format store: no column selection, read the whole DataFrame. The
+    # partid_parttype_halfmaxmass object column triggers an expected
+    # PyTables pickling PerformanceWarning.
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", category=pd.errors.PerformanceWarning)
         df_pd = cast(DataFrame, pd.read_hdf(sphericity_path, key=_HDF_KEY))
@@ -109,8 +109,7 @@ def parse_protohalos(sphericity_path: Path, simulation_id: str) -> pl.DataFrame:
     if missing:
         raise ValueError(f"Expected columns missing from '{sphericity_path}': {missing}")
 
-    # The DataFrame index holds the AHF halo IDs.
-    # Add it as a column and rename it to 'halo_id', then rename the other columns.
+    # The index holds the AHF halo IDs; promote it to a 'halo_id' column.
     df_pd.index.name = "halo_id"
     df_pd = df_pd.reset_index()[["halo_id"] + list(_COLUMN_MAP.keys())]
     df_pd = df_pd.rename(columns=_COLUMN_MAP)  # pyright: ignore[reportCallIssue]

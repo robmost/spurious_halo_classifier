@@ -25,7 +25,7 @@ The soft-voting ensemble is assembled in train_sklearn.py from the already
 refit base pipelines (PrefitSoftVoting below); it is not fit again.
 
 Preprocessing is bundled into each Pipeline so that imputation and scaling
-are never fit on val or test data — GridSearchCV refits the full pipeline
+are never fit on val or test data - GridSearchCV refits the full pipeline
 on the training fold only.
 
 Nullable features (protohalo): sphericity_s, log10_m_hmm, a_hmm (see
@@ -88,7 +88,7 @@ def mass_baseline() -> ModelSpec:
     Mass-only reference model: logistic regression on a single feature.
 
     The training script feeds this model X sliced to log10_m200 only (the
-    selector guards against wider input). No grid — the point is a fixed,
+    selector guards against wider input). No grid - the point is a fixed,
     zero-effort baseline that all other models are compared against.
     """
     pipeline = Pipeline(

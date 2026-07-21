@@ -18,9 +18,8 @@ import polars as pl
 # Column name mapping
 # ---------------------------------------------------------------------------
 
-# AHF headers look like "ID(1)\thostHalo(2)\t...". Strip the "(N)" suffix so
-# downstream SQL and Python code uses clean names.
-# Regex pattern to match the "(N)" suffix: \(\d+\)$
+# AHF headers look like "ID(1)\thostHalo(2)\t...". Strip the "(N)" suffix for
+# clean downstream names.
 _INDEX_SUFFIX = re.compile(r"\(\d+\)$")
 
 
