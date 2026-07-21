@@ -59,10 +59,13 @@ def build_splits(conn: duckdb.DuckDBPyConnection, cfg: AppConfig) -> None:
 
     # Fetch halo IDs and primary label for stratification.
     # is_spurious_cdm_match is used for stratification only, it is not written to output.
+    # ORDER BY makes split assignment reproducible: without it the seed acts on
+    # whatever row order DuckDB happens to return, which changes across rebuilds.
     labels: pl.DataFrame = conn.execute("""
         SELECT halo_id, simulation_id, is_spurious_cdm_match
         FROM gold.labels
         WHERE is_spurious_cdm_match IS NOT NULL
+        ORDER BY simulation_id, halo_id
     """).pl()
 
     splits: list[pl.DataFrame] = []
