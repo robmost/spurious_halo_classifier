@@ -53,11 +53,9 @@ FEATURE_COLS = [
 ]
 
 # Absolute box positions are kept for EDA but are NOT model features: all
-# simulations share initial-condition phases, so the cosmic web sits at the
-# same location in every run and positions leak label information across the
-# "independent" cross-simulation test sets (a position-only predictor
-# transfers with AUC ~0.7). The relational spatial features above capture
-# environment without that leak.
+# simulations share initial-condition phases, so positions leak label
+# information across the cross-simulation test sets (position-only transfer
+# AUC ~0.7). The relational spatial features above capture environment safely.
 CONTEXT_COLS = [
     "x_norm",
     "y_norm",

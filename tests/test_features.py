@@ -52,7 +52,7 @@ class TestComputeAhfFeatures:
         assert df["log10_npart"].to_list() == pytest.approx([2.0, 3.0])
 
     def test_position_normalisation(self) -> None:
-        # x_kpc_h=5000, box_size_mpc_h=25 → 5000 / (25 × 1000) = 0.2
+        # x_kpc_h=5000, box_size_mpc_h=25 -> 5000 / (25 x 1000) = 0.2
         df = _compute_ahf_features(_minimal_proto_df())
         assert df["x_norm"][0] == pytest.approx(0.2)
         assert df["y_norm"][0] == pytest.approx(0.2)

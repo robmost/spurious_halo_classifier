@@ -60,7 +60,7 @@ def compute_metrics(
     Reports metrics for both the spurious class (positive label = 1) and the
     genuine class (positive label = 0).
 
-    NOTE: Genuine-class metrics matter most here: with ~81% spurious,
+    NOTE: Genuine-class metrics matter most here: with ~82% spurious,
     a lazy classifier can score well on spurious metrics
     while completely ignoring the minority genuine class.
 
@@ -131,7 +131,7 @@ def mass_binned_auc(
     min_count: int = 50,
 ) -> dict[str, float]:
     """
-    ROC-AUC within fixed mass bins — the mass-controlled view of performance.
+    ROC-AUC within fixed mass bins - the mass-controlled view of performance.
 
     Within a narrow bin, mass carries almost no ranking information, so any
     AUC above 0.5 here measures signal beyond mass. Bins with fewer than
@@ -329,10 +329,8 @@ def plot_confusion_matrix(
     )
     _ = disp.plot(ax=ax, colorbar=False, cmap="Blues", values_format="")
 
-    # Overwrite the default cell text with the combined annotation.
-    # disp.text_ is populated by disp.plot() above.
-    # The None guard satisfies the type checker since
-    # text_ is ndarray | None before plot() is called.
+    # Overwrite disp.plot()'s cell text with the combined annotation.
+    # The None guard is for the type checker: text_ is ndarray | None.
     if disp.text_ is not None:
         for text, annotation in zip(disp.text_.ravel(), annotations.ravel()):
             _ = text.set_text(annotation)
@@ -427,7 +425,7 @@ def load_mlp_model(
     # Always unpickle onto CPU, then move only the network to the requested
     # device: the scaler statistics stay CPU-side (they are consumed as numpy
     # by the preprocessing), so nothing calls .numpy() on an accelerator tensor.
-    # weights_only=True stays on — the bundle holds tensors plus primitives
+    # weights_only=True stays on - the bundle holds tensors plus primitives
     # (str/list/float/bool), all of which the safe unpickler supports.
     bundle = torch.load(path, map_location="cpu", weights_only=True)
     if "feature_cols" not in bundle:

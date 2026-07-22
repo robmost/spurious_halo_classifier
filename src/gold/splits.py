@@ -16,7 +16,7 @@ Three split types are implemented:
                       sphericity relation breaks down at z_ini=99, so structured
                       classifier failure is expected and worth quantifying.
 
-All splits are stratified on is_spurious_cdm_match to preserve the high fraction (~81%)
+All splits are stratified on is_spurious_cdm_match to preserve the high fraction (~82%)
 of spurious WDM haloes across train, val, and test. Val is always in-distribution (carved
 from the train simulation) so it can be used for GridSearchCV hyperparameter
 tuning without leaking test information.
@@ -125,7 +125,7 @@ def _build_within_sim_split(
     train_fraction:
         Fraction of haloes assigned to train (e.g. 0.6).
     val_fraction:
-        Fraction of haloes assigned to val (e.g. 0.2). Remainder → test.
+        Fraction of haloes assigned to val (e.g. 0.2). Remainder -> test.
 
     Returns
     -------
@@ -194,7 +194,7 @@ def _build_cross_split(
         Name written to the split_name column (e.g. 'cross_softening').
     val_fraction:
         Fraction of train-simulation haloes assigned to val (e.g. 0.2).
-        Remainder of train simulation → train. All of test simulation → test.
+        Remainder of train simulation -> train. All of test simulation -> test.
 
     Returns
     -------

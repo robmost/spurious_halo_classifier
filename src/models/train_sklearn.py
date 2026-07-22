@@ -23,7 +23,7 @@ ensemble is evaluated by averaging their refit pipelines (no extra fits).
 
 GridSearchCV scoring: average_precision (PR-AUC). Chosen over accuracy and
 F1 because it summarises the precision-recall tradeoff across all thresholds,
-which is most informative for imbalanced classification (~81% spurious).
+which is most informative for imbalanced classification (~82% spurious).
 """
 
 from __future__ import annotations
@@ -67,6 +67,10 @@ log = logging.getLogger(__name__)
 
 # Suppress sklearn parallel warning
 warnings.filterwarnings("ignore", category=UserWarning, module="sklearn.utils.parallel")
+
+# Silence mlflow.sklearn's pickle-safety notice: it warns about loading
+# untrusted artefacts, but every model here is produced and loaded locally.
+logging.getLogger("mlflow.sklearn").setLevel(logging.ERROR)
 
 _MASS_IDX = FEATURE_COLS.index("log10_m200")
 _NPART_IDX = FEATURE_COLS.index("log10_npart")
@@ -225,10 +229,10 @@ def _train_single_model(
     )
     log.info("  Val-tuned threshold: %.3f", threshold)
 
-    # Refit on full train+val with best hyperparameters. Let the forest use
-    # all cores here — the grid search parallelised across candidates instead.
+    # Refit on full train+val. Only RF gets all cores here (the grid search
+    # already parallelised across candidates); LR's n_jobs is a deprecated no-op.
     best_pipeline = cast(Pipeline, clone(spec.pipeline)).set_params(**best_params)
-    if "classifier__n_jobs" in best_pipeline.get_params():
+    if spec.name == "rf":
         _ = best_pipeline.set_params(classifier__n_jobs=-1)
     _ = best_pipeline.fit(X_trainval, data["y_trainval"])
 
@@ -258,7 +262,7 @@ def _evaluate_ensemble(
     feature_idx: list[int],
     feature_cols: list[str],
 ) -> None:
-    """Average the refit base pipelines (soft voting) — no additional fits."""
+    """Average the refit base pipelines (soft voting) - no additional fits."""
     run_name = _run_name("ensemble", split_name, feature_set)
     log.info("Evaluating %s ...", run_name)
 

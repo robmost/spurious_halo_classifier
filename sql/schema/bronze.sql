@@ -107,8 +107,8 @@ CREATE TABLE IF NOT EXISTS bronze.ahf_halos (
 -- ---------------------------------------------------------------------------
 -- bronze.protohalo_shapes
 -- Half-maximum-mass protohalo sphericity, one row per halo with sufficient
--- merger tree history (≥10 snapshots, half-maximum-mass criterion).
--- ~25–44% of z=0 haloes per simulation have a matching record.
+-- merger tree history (>=10 snapshots, half-maximum-mass criterion).
+-- ~25-44% of z=0 haloes per simulation have a matching record.
 -- ---------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS bronze.protohalo_shapes (
     simulation_id VARCHAR,
@@ -124,7 +124,7 @@ CREATE TABLE IF NOT EXISTS bronze.protohalo_shapes (
 -- bronze.wdm_cdm_matches
 -- AHF MergerTree output: all (WDM halo, CDM halo) pairs with non-zero
 -- shared particle count, one row per pair per crossmatch configuration.
--- Merit M = N^2_(A∩B) / (N_A * N_B); filtered to merit >= 0.1 in silver.
+-- Merit M = N_shared^2 / (N_A * N_B); filtered to merit >= 0.1 in silver.
 -- ---------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS bronze.wdm_cdm_matches (
     simulation_pair_id VARCHAR,  -- e.g. 'z39_adapt' (links to silver.simulation_pairs)

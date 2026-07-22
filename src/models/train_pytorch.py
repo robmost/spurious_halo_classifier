@@ -23,7 +23,7 @@ For each (model, split) combination:
      threshold) to models/, consumed by evaluate.load_mlp_model.
 
 The full training set is ~1 MB, so all tensors live on the device and
-batches are drawn by index — no DataLoader, no per-batch host-to-device
+batches are drawn by index - no DataLoader, no per-batch host-to-device
 copies.
 
 Device priority: MPS (Apple Silicon) -> CUDA -> CPU.

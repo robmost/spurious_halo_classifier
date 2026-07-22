@@ -25,7 +25,7 @@ The soft-voting ensemble is assembled in train_sklearn.py from the already
 refit base pipelines (PrefitSoftVoting below); it is not fit again.
 
 Preprocessing is bundled into each Pipeline so that imputation and scaling
-are never fit on val or test data — GridSearchCV refits the full pipeline
+are never fit on val or test data - GridSearchCV refits the full pipeline
 on the training fold only.
 
 Nullable features (protohalo): sphericity_s, log10_m_hmm, a_hmm (see
@@ -88,7 +88,7 @@ def mass_baseline() -> ModelSpec:
     Mass-only reference model: logistic regression on a single feature.
 
     The training script feeds this model X sliced to log10_m200 only (the
-    selector guards against wider input). No grid — the point is a fixed,
+    selector guards against wider input). No grid - the point is a fixed,
     zero-effort baseline that all other models are compared against.
     """
     pipeline = Pipeline(
@@ -105,9 +105,10 @@ def logistic_regression() -> ModelSpec:
     """
     Logistic regression pipeline with imputation, scaling, and elastic net.
 
-    penalty='elasticnet' with the saga solver makes the l1_ratio grid
-    meaningful: l1_ratio=0.0 is pure L2, 1.0 is pure L1, values between mix
-    sparsity and shrinkage.
+    The saga solver plus an explicit l1_ratio gives elastic net: l1_ratio=0.0
+    is pure L2, 1.0 is pure L1, values between mix sparsity and shrinkage.
+    (In scikit-learn >= 1.8 l1_ratio alone selects the penalty; the old
+    penalty='elasticnet' argument is deprecated and no longer passed.)
 
     Imputation uses the column mean, which is appropriate for protohalo features
     whose missingness is not random (halos with no protohalo record are
@@ -123,7 +124,6 @@ def logistic_regression() -> ModelSpec:
                 "classifier",
                 LogisticRegression(
                     solver="saga",
-                    penalty="elasticnet",
                     l1_ratio=0.5,
                     max_iter=2000,
                     random_state=MODEL_RANDOM_STATE,
