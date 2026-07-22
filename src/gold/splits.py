@@ -16,7 +16,7 @@ Three split types are implemented:
                       sphericity relation breaks down at z_ini=99, so structured
                       classifier failure is expected and worth quantifying.
 
-All splits are stratified on is_spurious_cdm_match to preserve the high fraction (~81%)
+All splits are stratified on is_spurious_cdm_match to preserve the high fraction (~82%)
 of spurious WDM haloes across train, val, and test. Val is always in-distribution (carved
 from the train simulation) so it can be used for GridSearchCV hyperparameter
 tuning without leaking test information.

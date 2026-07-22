@@ -9,12 +9,13 @@ CREATE SCHEMA IF NOT EXISTS gold;
 
 -- ---------------------------------------------------------------------------
 -- gold.labels
--- Two independent binary spurious-halo labels for every WDM halo.
--- CDM haloes are excluded — they are the reference population, not training examples.
+-- Binary spurious-halo labels for every WDM halo (two independent labels plus
+-- one diagnostic variant). CDM haloes are excluded - they are the reference
+-- population, not training examples.
 --
 -- is_spurious_empirical
 --   Reproduces eq. 4 of Mostoghiu Paun et al. (2025): a halo is spurious if
---   its protohalo sphericity falls below the empirical mean sphericity–mass
+--   its protohalo sphericity falls below the empirical mean sphericity-mass
 --   relation at half-maximum mass. NULL where has_protohalo_data = FALSE
 --   (sphericity unknown). FALSE unconditionally above log10(M_hmm) = 10.0.
 --
@@ -22,6 +23,11 @@ CREATE SCHEMA IF NOT EXISTS gold;
 --   Primary ML label. A WDM halo is spurious if it has no CDM counterpart
 --   above the merit threshold in the matched simulation pair. Independent of
 --   sphericity; avoids the circularity in the empirical approach.
+--
+-- is_spurious_cdm_match_bijective
+--   Diagnostic tightening of is_spurious_cdm_match: genuine only when the
+--   match is mutual (the CDM counterpart's own best WDM halo is this halo).
+--   Not used for training; quantifies one-directional-match contamination.
 -- ---------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS gold.labels (
     halo_id                BIGINT,
@@ -38,7 +44,7 @@ CREATE TABLE IF NOT EXISTS gold.labels (
 -- The 12 ML features (FEATURE_COLS in src/gold/features.py) plus context
 -- columns, for every halo (WDM and CDM). Label filtering is applied at train
 -- time by joining gold.labels. Three protohalo-derived features
--- (sphericity_s, log10_m_hmm, a_hmm) are NULL for ~25–44% of haloes
+-- (sphericity_s, log10_m_hmm, a_hmm) are NULL for ~25-44% of haloes
 -- depending on simulation.
 -- ---------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS gold.features (

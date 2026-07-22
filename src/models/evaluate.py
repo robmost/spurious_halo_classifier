@@ -60,7 +60,7 @@ def compute_metrics(
     Reports metrics for both the spurious class (positive label = 1) and the
     genuine class (positive label = 0).
 
-    NOTE: Genuine-class metrics matter most here: with ~81% spurious,
+    NOTE: Genuine-class metrics matter most here: with ~82% spurious,
     a lazy classifier can score well on spurious metrics
     while completely ignoring the minority genuine class.
 

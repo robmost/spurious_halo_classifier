@@ -23,7 +23,7 @@ ensemble is evaluated by averaging their refit pipelines (no extra fits).
 
 GridSearchCV scoring: average_precision (PR-AUC). Chosen over accuracy and
 F1 because it summarises the precision-recall tradeoff across all thresholds,
-which is most informative for imbalanced classification (~81% spurious).
+which is most informative for imbalanced classification (~82% spurious).
 """
 
 from __future__ import annotations
