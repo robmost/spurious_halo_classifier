@@ -66,6 +66,11 @@ from src.models.mlp import (
 configure_logging(force=True)  # mlflow.pytorch configures the root logger on import
 log = logging.getLogger(__name__)
 
+# Silence mlflow.pytorch's pickle-safety notice: it warns about loading
+# untrusted artefacts, but every model here is produced and loaded locally.
+# (The .pt bundle we load for inference is saved separately, not via mlflow.)
+logging.getLogger("mlflow.pytorch").setLevel(logging.ERROR)
+
 # Training hyperparameters.
 _LEARNING_RATE: float = 1e-3
 _BATCH_SIZE: int = 256
