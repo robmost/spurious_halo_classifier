@@ -76,7 +76,7 @@ simulations:
     sphericity_path: data/raw/B25_N512_WDM_3LPT/z99_fixed/SPHERICITY_ALL_INFO.B25_N512_WDM_3LPT.z99_fixed.hdf5
 
 crossmatch:
-  configurations: # we only define the WDM_CDM crossmatch configurations, CDM_WDM paths are derived from the CDM_WDM paths
+  configurations: # only the WDM_CDM path is listed; the CDM_WDM path (used for the bijective label) is derived from it
     - id: z39_adapt
       path: data/raw/WDM_CDM_crossmatch/z39_adapt
     - id: z39_fixed

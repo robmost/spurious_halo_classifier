@@ -45,8 +45,8 @@ class CrossmatchConfig:
     id: str  # e.g. "z39_adapt"
     z_ini: int  # initial redshift, parsed from id
     softening: Literal["fixed", "adaptive"]  # parsed from id
-    wdm_cdm_path: Path  # WDM_CDM_crossmatch/<id>, used for is_spurious_cdm_match
-    cdm_wdm_path: Path  # CDM_WDM_crossmatch/<id>, kept for reference
+    wdm_cdm_path: Path  # WDM_CDM_crossmatch/<id>, drives is_spurious_cdm_match
+    cdm_wdm_path: Path  # CDM_WDM_crossmatch/<id>, drives the bijective label diagnostic
 
 
 @dataclass(frozen=True)
